@@ -1,0 +1,14 @@
+name: tactics-ui
+project: ../examples/tactics_demo
+steps:
+  - reset:
+      seed: 0
+  - click: {x: 104, y: 184, button: 1}
+  - click: {x: 232, y: 184, button: 1}
+  - wait_frames: {count: 2, physics: false}
+  - assert_state:
+      path: /units/0/position
+      equals: {x: 2, y: 1}
+  - capture:
+      name: ui-move.png
+

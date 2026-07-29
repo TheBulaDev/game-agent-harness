@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://internal.example/game-agent/action-response.schema.json",
+  "title": "Game Agent Action Response",
+  "type": "object",
+  "required": ["ok", "revision", "state", "events"],
+  "properties": {
+    "request_id": {"type": "string"},
+    "ok": {"type": "boolean"},
+    "revision": {"type": "integer", "minimum": 0},
+    "state": {"type": "object"},
+    "events": {"type": "array", "items": {"type": "object"}},
+    "error": {
+      "type": "object",
+      "required": ["code"],
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_action",
+            "invalid_arguments",
+            "stale_revision",
+            "not_allowed",
+            "unit_not_found",
+            "target_not_reachable",
+            "target_out_of_range",
+            "game_over"
+          ]
+        },
+        "message": {"type": "string"},
+        "details": {"type": "object"}
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

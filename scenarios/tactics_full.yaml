@@ -1,0 +1,55 @@
+name: tactics-full
+project: ../examples/tactics_demo
+steps:
+  - reset:
+      seed: 0
+  - perform:
+      action: move_unit
+      arguments:
+        unit_id: blue_1
+        target: {x: 2, y: 1}
+  - perform:
+      action: end_turn
+      arguments: {}
+  - wait_event:
+      type: opponent_turn_completed
+      timeout_ms: 2000
+  - assert_state:
+      path: /phase
+      equals: blue_turn
+  - perform:
+      action: move_unit
+      arguments:
+        unit_id: blue_1
+        target: {x: 3, y: 1}
+  - perform:
+      action: attack_unit
+      arguments: {unit_id: blue_1, target_id: red_1}
+  - perform:
+      action: attack_unit
+      arguments: {unit_id: blue_1, target_id: red_1}
+  - perform:
+      action: move_unit
+      arguments:
+        unit_id: blue_1
+        target: {x: 5, y: 1}
+  - perform:
+      action: move_unit
+      arguments:
+        unit_id: blue_1
+        target: {x: 5, y: 4}
+  - perform:
+      action: attack_unit
+      arguments: {unit_id: blue_1, target_id: red_2}
+  - perform:
+      action: attack_unit
+      arguments: {unit_id: blue_1, target_id: red_2}
+  - assert_state:
+      path: /phase
+      equals: game_over
+  - assert_state:
+      path: /result
+      contains: {winner: blue}
+  - capture:
+      name: victory.png
+

@@ -1,0 +1,96 @@
+# Game Agent Harness
+
+Game Agent Harness is a deterministic test runner for Godot games. It launches
+the demo in a separate process, calls a narrow domain API, validates JSON
+responses, simulates input, captures screenshots, and writes diagnostic
+artifacts.
+
+The repository contains an original 8x6 tactics micro-game. It uses primitive
+Godot drawing only; no reference-project code or artwork is included.
+
+## Requirements
+
+- Godot 4.6.3
+- Python 3.11 or newer
+- macOS, Linux, or Windows with a display available for screenshot and UI tests
+
+The Python client and vendored Godot addon are both pinned to
+`godot-e2e==1.2.0`.
+
+## Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+```
+
+Open `examples/tactics_demo/project.godot` in Godot to play the demo manually.
+The automation server remains dormant in a normal game session.
+
+## Run scenarios
+
+```bash
+.venv/bin/python -m game_agent_harness run scenarios/tactics_smoke.yaml
+.venv/bin/python -m game_agent_harness run scenarios/tactics_full.yaml
+.venv/bin/python -m game_agent_harness run scenarios/tactics_ui.yaml
+.venv/bin/python -m game_agent_harness soak scenarios/tactics_smoke.yaml --runs 100
+```
+
+Exit code `0` means pass, `1` means a game assertion failed, and `2` means a
+configuration, process, transport, or protocol error.
+
+Every run creates `artifacts/<run-id>/` with the resolved scenario, commands,
+events, states, screenshots, captured Godot logs, and reports in JSON and
+Markdown. Give `report.md` and its adjacent JSONL files to Codex when diagnosing
+a failed run.
+
+## Game Agent API
+
+`/root/GameAgent` exposes six methods during an `--e2e` session:
+
+```text
+agent_get_manifest()
+agent_reset(options)
+agent_get_state()
+agent_list_actions()
+agent_perform_action(request)
+agent_get_events(after_sequence)
+```
+
+The `0.1.0` contract is defined by the schemas under `protocol/`. An action
+request carries a unique `request_id`, the caller's `expected_revision`, an
+action name, and its arguments. A stale revision or invalid action is rejected
+without changing game state.
+
+To add an action:
+
+1. Implement validation and behavior in
+   `TacticsGameController.perform_action`.
+2. Add its argument schema to `GameAgent.agent_get_manifest`.
+3. Return a stable error code without incrementing `revision` on failure.
+4. Add a domain test and a scenario step.
+
+The CLI deliberately does not expose arbitrary Godot node calls.
+
+## Verify
+
+```bash
+scripts/verify.sh
+```
+
+The script runs headless Godot domain tests, Python unit tests, Ruff, mypy, and
+the smoke scenario. It uses `.venv/bin/python` when available, otherwise
+`python3`. Set `GAME_AGENT_PYTHON=/path/to/python` to select another installed
+environment. The package is loaded directly from `orchestrator/`, but its
+third-party dependencies must be installed first.
+
+## Reference projects
+
+The design was informed by:
+
+- [Grid Tactics Foundation](https://github.com/MeshLabDev/Grid-Tactics-Foundation)
+- [Godot RPG Demo](https://github.com/godotengine/godot-demo-projects/tree/master/2d/role_playing_game)
+- [2D Tactical RPG Demo](https://github.com/HopeMetal/2DTacticalRPGDemo)
+
+No code or art was copied from these projects. See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the vendored dependency.

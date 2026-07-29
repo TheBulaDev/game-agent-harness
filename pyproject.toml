@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "game-agent-harness"
+version = "0.1.0"
+description = "Deterministic CLI harness for agent-driven Godot testing"
+requires-python = ">=3.11"
+dependencies = [
+    "godot-e2e==1.2.0",
+    "jsonschema>=4.23,<5",
+    "PyYAML>=6,<7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy>=1.15",
+    "pytest>=8.3",
+    "ruff>=0.11",
+    "types-jsonschema>=4.23",
+    "types-PyYAML>=6.0",
+]
+
+[project.scripts]
+game-agent-harness = "game_agent_harness.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["orchestrator"]
+
+[tool.setuptools.package-data]
+game_agent_harness = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests/python"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["game_agent_harness"]
+mypy_path = ["orchestrator"]
+

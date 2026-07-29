@@ -1,0 +1,16 @@
+name: tactics-smoke
+project: ../examples/tactics_demo
+steps:
+  - reset:
+      seed: 0
+  - perform:
+      action: move_unit
+      arguments:
+        unit_id: blue_1
+        target: {x: 2, y: 1}
+  - assert_state:
+      path: /units/0/position
+      equals: {x: 2, y: 1}
+  - capture:
+      name: after-move.png
+

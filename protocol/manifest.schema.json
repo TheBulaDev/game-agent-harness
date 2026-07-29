@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://internal.example/game-agent/manifest.schema.json",
+  "title": "Game Agent Manifest",
+  "type": "object",
+  "required": ["protocol_version"],
+  "properties": {
+    "protocol_version": {"const": "0.1.0"},
+    "game_id": {"type": "string", "minLength": 1},
+    "state_schema": {"type": "object"},
+    "capabilities": {
+      "type": "array",
+      "items": {"type": "string"},
+      "uniqueItems": true
+    },
+    "actions": {
+      "type": "object",
+      "additionalProperties": {"type": "object"}
+    }
+  },
+  "additionalProperties": true
+}

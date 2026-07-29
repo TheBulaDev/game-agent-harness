@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import json
+from importlib.resources import files
+from pathlib import Path
+
+import pytest
+from game_agent_harness.errors import ContractError
+from game_agent_harness.protocol import validate_contract
+
+
+@pytest.mark.parametrize("name", ["manifest", "state", "event", "action-response"])
+def test_published_and_bundled_schemas_match(name: str) -> None:
+    repository_root = Path(__file__).parents[2]
+    published = json.loads(
+        (repository_root / "protocol" / f"{name}.schema.json").read_text(encoding="utf-8")
+    )
+    bundled = json.loads(
+        files("game_agent_harness.schemas")
+        .joinpath(f"{name}.schema.json")
+        .read_text(encoding="utf-8")
+    )
+
+    assert published == bundled
+
+
+def test_manifest_schema_accepts_protocol_version() -> None:
+    validate_contract(
+        "manifest",
+        {
+            "protocol_version": "0.1.0",
+            "game_id": "tactics-demo",
+            "state_schema": {"type": "object"},
+            "actions": {"move_unit": {"type": "object"}},
+        },
+    )
+
+
+def test_event_schema_rejects_missing_sequence() -> None:
+    with pytest.raises(ContractError, match="sequence"):
+        validate_contract(
+            "event",
+            {"revision": 0, "type": "reset", "data": {}},
+        )
+
+
+def test_action_response_rejects_unknown_error_code() -> None:
+    with pytest.raises(ContractError, match="not one of"):
+        validate_contract(
+            "action-response",
+            {
+                "ok": False,
+                "revision": 0,
+                "state": {},
+                "events": [],
+                "error": {"code": "surprise"},
+            },
+        )

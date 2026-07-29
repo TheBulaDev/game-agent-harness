@@ -1,0 +1,33 @@
+; Engine configuration file.
+; Edit through the Godot editor when possible.
+
+config_version=5
+
+[application]
+
+config/name="Game Agent Tactics Demo"
+run/main_scene="res://main.tscn"
+
+[autoload]
+
+AutomationServer="*res://addons/godot_e2e/automation_server.gd"
+GameAgent="*res://scripts/game_agent.gd"
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=560
+window/size/window_width_override=720
+window/size/window_height_override=560
+window/stretch/mode="canvas_items"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_e2e/plugin.cfg")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.055, 0.071, 0.098, 1)
+

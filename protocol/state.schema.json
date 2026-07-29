@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://internal.example/game-agent/state.schema.json",
+  "title": "Game Agent State",
+  "type": "object",
+  "required": ["session_id", "revision", "phase", "active_team", "board", "units", "result"],
+  "properties": {
+    "session_id": {"type": "string", "minLength": 1},
+    "revision": {"type": "integer", "minimum": 0},
+    "phase": {"enum": ["blue_turn", "red_turn", "game_over"]},
+    "active_team": {"type": ["string", "null"]},
+    "board": {"type": "object"},
+    "units": {"type": "array", "items": {"type": "object"}},
+    "result": {"type": ["object", "string", "null"]}
+  },
+  "additionalProperties": true
+}
