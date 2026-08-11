@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "godot-e2e==1.2.0",
     "jsonschema>=4.23,<5",
+    "mcp==2.0.0",
     "PyYAML>=6,<7",
 ]
 
@@ -24,6 +25,7 @@ dev = [
 
 [project.scripts]
 game-agent-harness = "game_agent_harness.cli:main"
+game-agent-harness-mcp = "game_agent_harness.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["orchestrator"]
@@ -47,4 +49,3 @@ python_version = "3.11"
 strict = true
 packages = ["game_agent_harness"]
 mypy_path = ["orchestrator"]
-

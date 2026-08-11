@@ -15,7 +15,8 @@ Godot drawing only; no reference-project code or artwork is included.
 - macOS, Linux, or Windows with a display available for screenshot and UI tests
 
 The Python client and vendored Godot addon are both pinned to
-`godot-e2e==1.2.0`.
+`godot-e2e==1.2.0`. The stdio MCP facade uses the official `mcp==2.0.0`
+Python SDK.
 
 ## Install
 
@@ -43,6 +44,43 @@ Every run creates `artifacts/<run-id>/` with the resolved scenario, commands,
 events, states, screenshots, captured Godot logs, and reports in JSON and
 Markdown. Give `report.md` and its adjacent JSONL files to Codex when diagnosing
 a failed run.
+
+## MCP server
+
+Start the local stdio server with an absolute workspace path:
+
+```bash
+.venv/bin/game-agent-harness-mcp \
+  --workspace-root /absolute/path/to/game-agent-codex
+```
+
+An MCP host can launch it with this configuration:
+
+```json
+{
+  "mcpServers": {
+    "game-agent-harness": {
+      "command": "/absolute/path/to/game-agent-codex/.venv/bin/game-agent-harness-mcp",
+      "args": [
+        "--workspace-root",
+        "/absolute/path/to/game-agent-codex"
+      ]
+    }
+  }
+}
+```
+
+The server publishes four tools:
+
+- `list_scenarios` lists YAML files under `scenarios/`.
+- `run_scenario` runs one listed scenario.
+- `soak_scenario` repeats a listed scenario, with a hard limit of 100 runs.
+- `read_report` reads `report.json` from one direct child of `artifacts/`.
+
+The MCP layer uses the same `ScenarioRunner` as the CLI. It does not expose
+arbitrary filesystem paths, Godot node calls, property writes, or a code-editing
+tool. Scenario projects and generated artifacts must stay inside the configured
+workspace.
 
 ## Game Agent API
 

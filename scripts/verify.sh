@@ -16,7 +16,7 @@ export PYTHONPATH="$PROJECT_ROOT/orchestrator${PYTHONPATH:+:$PYTHONPATH}"
 cd "$PROJECT_ROOT"
 mkdir -p artifacts
 
-if ! "$GAME_AGENT_PYTHON" -c "import godot_e2e, jsonschema, pytest, yaml" >/dev/null 2>&1; then
+if ! "$GAME_AGENT_PYTHON" -c "import godot_e2e, jsonschema, mcp, pytest, yaml" >/dev/null 2>&1; then
   echo "Missing Python dependencies for $GAME_AGENT_PYTHON." >&2
   echo "Install them with: python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'" >&2
   exit 2
