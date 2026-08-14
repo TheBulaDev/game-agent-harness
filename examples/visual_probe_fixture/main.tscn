@@ -1,0 +1,26 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/visual_probe_adapter.gd" id="1"]
+
+[sub_resource type="BoxMesh" id="BoxMesh"]
+size = Vector3(1.4, 0.7, 0.8)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh"]
+top_radius = 0.18
+bottom_radius = 0.35
+height = 1.1
+
+[node name="Main" type="Node3D"]
+
+[node name="VisualProbeFixture" type="Node3D" parent="."]
+
+[node name="Hull" type="MeshInstance3D" parent="VisualProbeFixture"]
+mesh = SubResource("BoxMesh")
+
+[node name="AsymmetricTop" type="MeshInstance3D" parent="VisualProbeFixture"]
+position = Vector3(0.35, 0.7, 0.1)
+rotation = Vector3(0.2, 0.3, 0)
+mesh = SubResource("CylinderMesh")
+
+[node name="VisualProbeAdapter" type="Node" parent="."]
+script = ExtResource("1")

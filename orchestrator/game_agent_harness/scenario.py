@@ -64,6 +64,59 @@ class WaitSecondsStep:
     seconds: float
 
 
+VisualView: TypeAlias = Literal["front", "back", "left", "right", "top"]
+RenderPass: TypeAlias = Literal[
+    "beauty", "silhouette", "depth", "normal", "object_id", "wireframe"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureViewsStep:
+    target: str
+    views: tuple[VisualView, ...]
+    render_passes: tuple[RenderPass, ...]
+    width: int
+    height: int
+    projection: Literal["orthographic"] = "orthographic"
+
+
+@dataclass(frozen=True, slots=True)
+class InspectGeometryStep:
+    target: str
+
+
+@dataclass(frozen=True, slots=True)
+class AssertGeometryStep:
+    target: str
+    metric: Literal["instances", "surfaces", "materials", "vertices", "triangles"]
+    maximum: int | None = None
+    minimum: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CompareVisualStep:
+    target: str
+    view: VisualView
+    render_pass: RenderPass
+    baseline: Path
+    minimum_iou: float = 0.995
+    maximum_center_distance: float = 1.0
+    maximum_occupancy_delta: float = 0.01
+    maximum_size_delta: int = 1
+    maximum_contour_distance: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluateVariantsStep:
+    target: str
+    parameters: dict[str, tuple[JSONValue, ...]]
+    views: tuple[VisualView, ...] = ("front",)
+    render_passes: tuple[RenderPass, ...] = ("silhouette",)
+    width: int = 640
+    height: int = 480
+    weights: dict[str, float] | None = None
+
+
 ScenarioStep: TypeAlias = (
     ResetStep
     | PerformStep
@@ -73,6 +126,11 @@ ScenarioStep: TypeAlias = (
     | ClickStep
     | WaitFramesStep
     | WaitSecondsStep
+    | CaptureViewsStep
+    | InspectGeometryStep
+    | AssertGeometryStep
+    | CompareVisualStep
+    | EvaluateVariantsStep
 )
 
 
@@ -122,7 +180,68 @@ def _parse_assertion(data: dict[str, Any]) -> AssertStateStep:
     return AssertStateStep(StateAssertion(pointer, operator, expected))
 
 
-def _parse_step(raw: object, index: int) -> ScenarioStep:
+_VIEWS = {"front", "back", "left", "right", "top"}
+_RENDER_PASSES = {"beauty", "silhouette", "depth", "normal", "object_id", "wireframe"}
+
+
+def _parse_name(value: object, context: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ConfigurationError(f"{context} must be a non-empty string")
+    return value
+
+
+def _parse_choice_list(value: object, *, context: str, allowed: set[str]) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value or not all(isinstance(item, str) for item in value):
+        raise ConfigurationError(f"{context} must be a non-empty list of strings")
+    if len(set(value)) != len(value) or any(item not in allowed for item in value):
+        raise ConfigurationError(f"{context} contains an unsupported or duplicate value")
+    return tuple(value)
+
+
+def _parse_resolution(data: dict[str, Any], context: str) -> tuple[int, int]:
+    resolution = _mapping(data.get("resolution"), f"{context}.resolution")
+    width, height = resolution.get("width"), resolution.get("height")
+    if (
+        isinstance(width, bool)
+        or not isinstance(width, int)
+        or width < 1
+        or isinstance(height, bool)
+        or not isinstance(height, int)
+        or height < 1
+    ):
+        raise ConfigurationError(f"{context}.resolution width and height must be positive integers")
+    return width, height
+
+
+def _baseline_path(value: object, source_path: Path) -> Path:
+    baseline = _parse_name(value, "compare_visual.baseline")
+    requested = Path(baseline)
+    root = source_path.parent / "baselines"
+    if requested.is_absolute() or ".." in requested.parts:
+        raise ConfigurationError("compare_visual.baseline must stay within baselines")
+    try:
+        resolved_root = root.resolve(strict=True)
+        candidate = root / requested
+        for parent in (root, *candidate.parents):
+            if parent == root.parent:
+                break
+            if parent.is_symlink():
+                raise ConfigurationError("compare_visual.baseline cannot use symlinks")
+        if candidate.is_symlink():
+            raise ConfigurationError("compare_visual.baseline cannot use symlinks")
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise ConfigurationError("compare_visual.baseline must be an existing package") from exc
+    if not resolved.is_dir() or resolved.is_symlink():
+        raise ConfigurationError("compare_visual.baseline must be an existing package")
+    try:
+        resolved.relative_to(resolved_root)
+    except ValueError as exc:
+        raise ConfigurationError("compare_visual.baseline must stay within baselines") from exc
+    return resolved
+
+
+def _parse_step(raw: object, index: int, source_path: Path) -> ScenarioStep:
     step = _mapping(raw, f"step {index}")
     if len(step) != 1:
         raise ConfigurationError(f"step {index} must contain exactly one step type")
@@ -190,6 +309,156 @@ def _parse_step(raw: object, index: int) -> ScenarioStep:
         if seconds < 0:
             raise ConfigurationError("wait_seconds.seconds cannot be negative")
         return WaitSecondsStep(seconds)
+    if kind == "capture_views":
+        projection = data.get("projection", "orthographic")
+        if projection != "orthographic":
+            raise ConfigurationError("capture_views.projection must be orthographic")
+        width, height = _parse_resolution(data, "capture_views")
+        views = cast(
+            tuple[VisualView, ...],
+            _parse_choice_list(data.get("views"), context="capture_views.views", allowed=_VIEWS),
+        )
+        render_passes = cast(
+            tuple[RenderPass, ...],
+            _parse_choice_list(
+                data.get("render_passes"),
+                context="capture_views.render_passes",
+                allowed=_RENDER_PASSES,
+            ),
+        )
+        return CaptureViewsStep(
+            _parse_name(data.get("target"), "capture_views.target"),
+            views,
+            render_passes,
+            width,
+            height,
+        )
+    if kind == "inspect_geometry":
+        return InspectGeometryStep(_parse_name(data.get("target"), "inspect_geometry.target"))
+    if kind == "assert_geometry":
+        target = _parse_name(data.get("target"), "assert_geometry.target")
+        metric = data.get("metric")
+        if metric not in {"instances", "surfaces", "materials", "vertices", "triangles"}:
+            raise ConfigurationError("assert_geometry.metric is unsupported")
+        minimum, maximum = data.get("minimum"), data.get("maximum")
+        if minimum is None and maximum is None:
+            raise ConfigurationError("assert_geometry requires minimum or maximum")
+        for name, value in (("minimum", minimum), ("maximum", maximum)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ConfigurationError(f"assert_geometry.{name} must be a non-negative integer")
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ConfigurationError("assert_geometry.minimum cannot exceed maximum")
+        parsed_metric = cast(
+            Literal["instances", "surfaces", "materials", "vertices", "triangles"], metric
+        )
+        return AssertGeometryStep(
+            target,
+            parsed_metric,
+            minimum=minimum,
+            maximum=maximum,
+        )
+    if kind == "compare_visual":
+        target = _parse_name(data.get("target"), "compare_visual.target")
+        view = data.get("view")
+        render_pass = data.get("render_pass", "silhouette")
+        if view not in _VIEWS or render_pass not in _RENDER_PASSES:
+            raise ConfigurationError("compare_visual has unsupported view or render_pass")
+        if render_pass != "silhouette":
+            raise ConfigurationError("compare_visual currently supports only silhouette metrics")
+        minimum_iou = _number(data.get("minimum_iou", 0.995), "compare_visual.minimum_iou")
+        maximum_center = _number(
+            data.get("maximum_center_distance", 1.0),
+            "compare_visual.maximum_center_distance",
+        )
+        maximum_occupancy = _number(
+            data.get("maximum_occupancy_delta", 0.01),
+            "compare_visual.maximum_occupancy_delta",
+        )
+        maximum_contour = _number(
+            data.get("maximum_contour_distance", 1.0),
+            "compare_visual.maximum_contour_distance",
+        )
+        maximum_size = data.get("maximum_size_delta", 1)
+        if isinstance(maximum_size, bool) or not isinstance(maximum_size, int) or maximum_size < 0:
+            raise ConfigurationError("compare_visual.maximum_size_delta must be non-negative")
+        if (
+            not 0 <= minimum_iou <= 1
+            or maximum_center < 0
+            or maximum_occupancy < 0
+            or maximum_contour < 0
+        ):
+            raise ConfigurationError("compare_visual thresholds are out of range")
+        return CompareVisualStep(
+            target,
+            cast(VisualView, view),
+            cast(RenderPass, render_pass),
+            _baseline_path(data.get("baseline"), source_path),
+            minimum_iou,
+            maximum_center,
+            maximum_occupancy,
+            maximum_size,
+            maximum_contour,
+        )
+    if kind == "evaluate_variants":
+        target = _parse_name(data.get("target"), "evaluate_variants.target")
+        raw_parameters = _mapping(data.get("parameters"), "evaluate_variants.parameters")
+        parameters: dict[str, tuple[JSONValue, ...]] = {}
+        combinations = 1
+        for name, raw_values in raw_parameters.items():
+            if not isinstance(raw_values, list) or not raw_values:
+                raise ConfigurationError(
+                    "evaluate_variants parameter values must be non-empty lists"
+                )
+            values = tuple(
+                _json_value(value, f"evaluate_variants.parameters.{name}")
+                for value in raw_values
+            )
+            parameters[name] = values
+            combinations *= len(values)
+        if not parameters or combinations > 16:
+            raise ConfigurationError("evaluate_variants allows from 1 to 16 variants")
+        views = cast(
+            tuple[VisualView, ...],
+            _parse_choice_list(
+                data.get("views", ["front"]),
+                context="evaluate_variants.views",
+                allowed=_VIEWS,
+            ),
+        )
+        render_passes = cast(
+            tuple[RenderPass, ...],
+            _parse_choice_list(
+                data.get("render_passes", ["silhouette"]),
+                context="evaluate_variants.render_passes",
+                allowed=_RENDER_PASSES,
+            ),
+        )
+        width, height = _parse_resolution(
+            {"resolution": data.get("resolution", {"width": 640, "height": 480})},
+            "evaluate_variants",
+        )
+        if len(views) * len(render_passes) > 8:
+            raise ConfigurationError("evaluate_variants allows at most 8 images per variant")
+        raw_weights = _mapping(data.get("weights", {"occupancy": 1.0}), "evaluate_variants.weights")
+        weights: dict[str, float] = {}
+        for name, value in raw_weights.items():
+            if name not in {"occupancy", "islands"}:
+                raise ConfigurationError("evaluate_variants weight metric is unsupported")
+            weight = _number(value, f"evaluate_variants.weights.{name}")
+            if weight < 0:
+                raise ConfigurationError("evaluate_variants weights must be non-negative")
+            weights[name] = weight
+        return EvaluateVariantsStep(
+            target,
+            parameters,
+            views,
+            render_passes,
+            width,
+            height,
+            weights,
+        )
     raise ConfigurationError(f"unsupported step type: {kind}")
 
 
@@ -217,5 +486,5 @@ def load_scenario(path: Path) -> Scenario:
         name=name,
         project_path=project_path,
         source_path=source_path,
-        steps=tuple(_parse_step(step, index) for index, step in enumerate(raw_steps)),
+        steps=tuple(_parse_step(step, index, source_path) for index, step in enumerate(raw_steps)),
     )

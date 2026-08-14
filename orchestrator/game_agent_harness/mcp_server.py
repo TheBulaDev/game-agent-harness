@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import os
+import stat
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, cast
 
 from mcp.server import MCPServer
+from mcp.types import ImageContent
 
 from .runner import RunResult, ScenarioRunner
 from .scenario import Scenario, load_scenario
 
 MAX_SOAK_RUNS = 100
+MAX_VISUAL_ARTIFACT_BYTES = 10 * 1024 * 1024
+_VISUAL_FILE_NAMES = frozenset({"visual-metrics.json", "visual-diff.json"})
 
 
 class _ScenarioRunnerLike(Protocol):
@@ -50,6 +56,14 @@ class MCPFacade:
 
     def run_scenario(self, scenario: str) -> dict[str, object]:
         loaded = self._load_allowed_scenario(scenario)
+        return self._run_result(self._runner.run(loaded))
+
+    def run_visual_scenario(self, scenario: str) -> dict[str, object]:
+        """Run an allowlisted scenario that declares at least one VisualProbe step."""
+        loaded = self._load_allowed_scenario(scenario)
+        visual_step_names = {"CaptureViewsStep", "InspectGeometryStep", "AssertGeometryStep"}
+        if not any(type(step).__name__ in visual_step_names for step in loaded.steps):
+            raise ValueError("scenario does not contain a VisualProbe step")
         return self._run_result(self._runner.run(loaded))
 
     def soak_scenario(
@@ -118,6 +132,69 @@ class MCPFacade:
             "report": report,
         }
 
+    def read_visual_report(self, artifact_dir: str) -> dict[str, object]:
+        directory = self._resolve_artifact_dir(artifact_dir)
+        reports: dict[str, object] = {}
+        for path in sorted(directory.iterdir()):
+            name = path.name
+            is_geometry_report = name == "geometry.json" or (
+                name.startswith("geometry-") and name.endswith(".json")
+            )
+            if name not in _VISUAL_FILE_NAMES and not is_geometry_report:
+                continue
+            if path.is_file() and not path.is_symlink():
+                reports[name] = self._read_json(path, label=name)
+        if not reports:
+            raise ValueError(f"no visual report exists for artifact directory: {artifact_dir}")
+        return {
+            "artifact_dir": str(directory.relative_to(self._workspace_root)),
+            "reports": reports,
+        }
+
+    def list_visual_artifacts(self, artifact_dir: str) -> dict[str, object]:
+        directory = self._resolve_artifact_dir(artifact_dir)
+        visual_dir = directory / "visual"
+        if not visual_dir.is_dir() or visual_dir.is_symlink():
+            return {
+                "artifact_dir": str(directory.relative_to(self._workspace_root)),
+                "artifacts": [],
+            }
+        artifacts = [
+            str(path.relative_to(visual_dir))
+            for path in sorted(visual_dir.rglob("*.png"))
+            if path.is_file()
+            and not path.is_symlink()
+            and not any(
+                parent.is_symlink() for parent in path.parents if parent != visual_dir.parent
+            )
+        ]
+        return {
+            "artifact_dir": str(directory.relative_to(self._workspace_root)),
+            "artifacts": artifacts,
+        }
+
+    def read_visual_artifact(self, artifact_dir: str, path: str) -> dict[str, object]:
+        directory = self._resolve_artifact_dir(artifact_dir)
+        requested = Path(path)
+        if requested.is_absolute() or ".." in requested.parts or requested.suffix.lower() != ".png":
+            raise ValueError("visual artifact must be a relative PNG path within visual")
+        data = self._read_regular_file(directory / "visual", requested, MAX_VISUAL_ARTIFACT_BYTES)
+        if len(data) > MAX_VISUAL_ARTIFACT_BYTES or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("visual artifact is not an allowed PNG")
+        return {
+            "mime_type": "image/png",
+            "data_base64": base64.b64encode(data).decode("ascii"),
+        }
+
+    def compare_visual_runs(
+        self,
+        left_artifact_dir: str,
+        right_artifact_dir: str,
+    ) -> dict[str, object]:
+        left = self.read_visual_report(left_artifact_dir)
+        right = self.read_visual_report(right_artifact_dir)
+        return {"left": left, "right": right}
+
     def _load_allowed_scenario(self, scenario: str) -> Scenario:
         requested = Path(scenario)
         if requested.is_absolute():
@@ -159,6 +236,39 @@ class MCPFacade:
         if directory.parent != self._artifact_root:
             raise ValueError("artifact_dir must identify a direct child of the artifacts directory")
         return directory
+
+    @staticmethod
+    def _read_json(path: Path, *, label: str) -> object:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid {label}") from exc
+
+    @staticmethod
+    def _read_regular_file(directory: Path, relative: Path, maximum: int) -> bytes:
+        """Read a bounded regular file without traversing any symlink component."""
+        if not directory.is_dir() or directory.is_symlink():
+            raise ValueError("artifact directory is unavailable")
+        current = directory
+        for part in relative.parts[:-1]:
+            current = current / part
+            if not current.is_dir() or current.is_symlink():
+                raise ValueError("visual artifact path is unavailable")
+        try:
+            descriptor = os.open(current / relative.name, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError as exc:
+            raise ValueError("cannot read visual artifact") from exc
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > maximum:
+                raise ValueError("visual artifact must be a bounded regular file")
+            with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                data = handle.read(maximum + 1)
+            if len(data) > maximum:
+                raise ValueError("visual artifact exceeds size limit")
+            return data
+        finally:
+            os.close(descriptor)
 
     def _resolve_within_workspace(self, path: Path) -> Path:
         resolved = path.resolve()
@@ -216,6 +326,35 @@ def create_mcp_server(
     def read_report(artifact_dir: str) -> dict[str, object]:
         """Read report.json from one direct child of the workspace artifacts directory."""
         return facade.read_report(artifact_dir)
+
+    @mcp.tool(structured_output=True)
+    def run_visual_scenario(scenario: str) -> dict[str, object]:
+        """Run one allowlisted scenario containing VisualProbe steps."""
+        return facade.run_visual_scenario(scenario)
+
+    @mcp.tool(structured_output=True)
+    def read_visual_report(artifact_dir: str) -> dict[str, object]:
+        """Read VisualProbe JSON reports from one direct artifact directory."""
+        return facade.read_visual_report(artifact_dir)
+
+    @mcp.tool(structured_output=True)
+    def list_visual_artifacts(artifact_dir: str) -> dict[str, object]:
+        """List safe PNG files directly inside an artifact directory's visual folder."""
+        return facade.list_visual_artifacts(artifact_dir)
+
+    @mcp.tool()
+    def read_visual_artifact(artifact_dir: str, path: str) -> ImageContent:
+        """Read one safe PNG as an MCP image content block."""
+        artifact = facade.read_visual_artifact(artifact_dir, path)
+        return ImageContent(
+            data=cast(str, artifact["data_base64"]),
+            mime_type=cast(str, artifact["mime_type"]),
+        )
+
+    @mcp.tool(structured_output=True)
+    def compare_visual_runs(left_artifact_dir: str, right_artifact_dir: str) -> dict[str, object]:
+        """Return the VisualProbe reports for two confined artifact directories."""
+        return facade.compare_visual_runs(left_artifact_dir, right_artifact_dir)
 
     return mcp
 

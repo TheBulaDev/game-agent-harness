@@ -8,4 +8,3 @@ script = ExtResource("2_board")
 
 [node name="GameController" type="Node" parent="."]
 script = ExtResource("1_controller")
-

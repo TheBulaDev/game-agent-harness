@@ -22,6 +22,10 @@ dev = [
     "types-jsonschema>=4.23",
     "types-PyYAML>=6.0",
 ]
+visual = [
+    "numpy>=2,<2.5",
+    "Pillow>=10,<12",
+]
 
 [project.scripts]
 game-agent-harness = "game_agent_harness.cli:main"
@@ -49,3 +53,7 @@ python_version = "3.11"
 strict = true
 packages = ["game_agent_harness"]
 mypy_path = ["orchestrator"]
+
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*", "PIL", "PIL.*"]
+follow_imports = "skip"

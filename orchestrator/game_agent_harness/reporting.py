@@ -17,9 +17,16 @@ class RunReport:
     expected: Any = None
     actual: Any = None
     last_state: JSONObject | None = None
+    visual_metrics: list[dict[str, object]] | None = None
+    visual_diffs: list[dict[str, object]] | None = None
+    variants: list[dict[str, object]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        result = asdict(self)
+        for key in ("visual_metrics", "visual_diffs", "variants"):
+            if result[key] is None:
+                del result[key]
+        return result
 
     def to_markdown(self) -> str:
         lines = [
@@ -43,4 +50,13 @@ class RunReport:
                     f"- Actual: `{self.actual!r}`",
                 )
             )
+        if self.visual_diffs:
+            lines.extend(("", "## Visual comparisons", ""))
+            for diff in self.visual_diffs:
+                lines.append(
+                    f"- `{diff.get('target')}` `{diff.get('view')}`: IoU `{diff.get('iou')}`"
+                )
+        if self.variants:
+            lines.extend(("", "## Variants", ""))
+            lines.append(f"- Evaluated: `{len(self.variants)}`")
         return "\n".join(lines) + "\n"

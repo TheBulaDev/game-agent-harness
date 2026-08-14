@@ -122,6 +122,33 @@ the smoke scenario. It uses `.venv/bin/python` when available, otherwise
 environment. The package is loaded directly from `orchestrator/`, but its
 third-party dependencies must be installed first.
 
+## VisualProbe
+
+VisualProbe is isolated in `examples/visual_probe_fixture`, a Forward+ fixture
+that does not affect the Compatibility renderer used by `tactics_demo`. It
+exposes only the registered target `fixture` and orthographic views `front`,
+`back`, `left`, `right`, and `top`. The supported passes are `beauty`,
+`silhouette`, `depth`, `normal`, `object_id`, and `wireframe`.
+
+Install the optional image stack and use the dedicated verifier on a GPU runner:
+
+```bash
+.venv/bin/pip install -e '.[dev,visual]'
+scripts/verify-visual.sh
+```
+
+Visual runs store PNGs beneath `visual/targets/<target>/`; variant captures use
+`visual/targets/<target>/variants/<id>/`. A baseline package is stored under
+`scenarios/baselines/<id>/` and contains `metadata.json` plus mapped PNGs in
+`images/`. Its metadata must match the capture renderer and resolution before a
+silhouette diff is calculated. PNGs and baseline files are size-bounded and are
+read without following symlinks.
+
+The fixture transport listens only on loopback, requires the per-run e2e token,
+accepts frames up to 64 MiB, and permits only VisualProbe calls on
+`/root/GameAgent`. A missing Godot 4.6 installation, GPU environment, or visual
+dependency is a configuration error (exit code `2`), never a passing substitute.
+
 ## Reference projects
 
 The design was informed by:

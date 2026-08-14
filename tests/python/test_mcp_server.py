@@ -67,9 +67,14 @@ async def test_lists_and_calls_tools_in_process(workspace: Path) -> None:
         result = await client.call_tool("run_scenario", {"scenario": "smoke.yaml"})
 
     assert {tool.name for tool in tools.tools} == {
+        "compare_visual_runs",
+        "list_visual_artifacts",
         "list_scenarios",
         "read_report",
+        "read_visual_artifact",
+        "read_visual_report",
         "run_scenario",
+        "run_visual_scenario",
         "soak_scenario",
     }
     assert listed.structured_content == {"scenarios": ["smoke.yaml"]}
@@ -173,3 +178,73 @@ async def test_reads_only_report_from_direct_artifact_directory(workspace: Path)
     assert result.structured_content["exit_code"] == 1
     assert result.structured_content["artifact_dir"] == "artifacts/known-run"
     assert result.structured_content["report"]["error"] == "assertion failed"
+
+
+@pytest.mark.anyio
+async def test_visual_artifacts_are_confined_to_regular_png_files(workspace: Path) -> None:
+    artifact_dir = workspace / "artifacts" / "known-run"
+    visual_dir = artifact_dir / "visual"
+    visual_dir.mkdir(parents=True)
+    (visual_dir / "front-silhouette.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+    (artifact_dir / "visual-metrics.json").write_text("{}", encoding="utf-8")
+    (visual_dir / "linked.png").symlink_to(workspace / "scenarios" / "smoke.yaml")
+    server = create_mcp_server(workspace, runner_factory=_FakeRunner)
+
+    async with Client(server) as client:
+        listed = await client.call_tool(
+            "list_visual_artifacts", {"artifact_dir": "artifacts/known-run"}
+        )
+        image = await client.call_tool(
+            "read_visual_artifact",
+            {"artifact_dir": "artifacts/known-run", "path": "front-silhouette.png"},
+        )
+        traversal = await client.call_tool(
+            "read_visual_artifact",
+            {"artifact_dir": "artifacts/known-run", "path": "../report.json"},
+        )
+
+    assert listed.structured_content == {
+        "artifact_dir": "artifacts/known-run",
+        "artifacts": ["front-silhouette.png"],
+    }
+    assert image.content[0].type == "image"
+    assert image.content[0].mime_type == "image/png"
+    assert traversal.is_error is True
+
+
+@pytest.mark.anyio
+async def test_reads_target_scoped_visual_artifacts_without_following_symlinks(
+    workspace: Path,
+) -> None:
+    artifact_dir = workspace / "artifacts" / "known-run"
+    visual_dir = artifact_dir / "visual"
+    nested = visual_dir / "targets" / "model" / "variants" / "small"
+    nested.mkdir(parents=True)
+    (nested / "front-silhouette.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+    (visual_dir / "targets" / "linked").symlink_to(
+        workspace / "scenarios", target_is_directory=True
+    )
+    server = create_mcp_server(workspace, runner_factory=_FakeRunner)
+
+    async with Client(server) as client:
+        listed = await client.call_tool(
+            "list_visual_artifacts", {"artifact_dir": "artifacts/known-run"}
+        )
+        image = await client.call_tool(
+            "read_visual_artifact",
+            {
+                "artifact_dir": "artifacts/known-run",
+                "path": "targets/model/variants/small/front-silhouette.png",
+            },
+        )
+        linked = await client.call_tool(
+            "read_visual_artifact",
+            {"artifact_dir": "artifacts/known-run", "path": "targets/linked/smoke.yaml"},
+        )
+
+    assert listed.structured_content is not None
+    assert listed.structured_content["artifacts"] == [
+        "targets/model/variants/small/front-silhouette.png"
+    ]
+    assert image.is_error is False
+    assert linked.is_error is True

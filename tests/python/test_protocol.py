@@ -9,7 +9,7 @@ from game_agent_harness.errors import ContractError
 from game_agent_harness.protocol import validate_contract
 
 
-@pytest.mark.parametrize("name", ["manifest", "state", "event", "action-response"])
+@pytest.mark.parametrize("name", ["manifest", "state", "event", "action-response", "visual-probe"])
 def test_published_and_bundled_schemas_match(name: str) -> None:
     repository_root = Path(__file__).parents[2]
     published = json.loads(
@@ -34,6 +34,40 @@ def test_manifest_schema_accepts_protocol_version() -> None:
             "actions": {"move_unit": {"type": "object"}},
         },
     )
+
+
+def test_manifest_schema_accepts_registered_visual_target() -> None:
+    validate_contract(
+        "manifest",
+        {
+            "protocol_version": "0.1.0",
+            "visual_probe": {
+                "version": 1,
+                "targets": {
+                    "model": {
+                        "views": ["front", "left"],
+                        "render_passes": ["beauty", "silhouette"],
+                        "max_resolution": {"width": 1280, "height": 720},
+                    }
+                },
+            },
+        },
+    )
+
+
+def test_visual_probe_rejects_unsafe_capture_request() -> None:
+    with pytest.raises(ContractError, match="invalid visual-probe"):
+        validate_contract(
+            "visual-probe",
+            {
+                "target": "model",
+                "views": ["front"],
+                "render_passes": ["beauty"],
+                "resolution": {"width": 1280, "height": 720},
+                "projection": "orthographic",
+                "node_path": "/root/Anything",
+            },
+        )
 
 
 def test_event_schema_rejects_missing_sequence() -> None:

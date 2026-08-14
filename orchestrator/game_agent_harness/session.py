@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import base64
+import binascii
+import os
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Any, Protocol, cast
@@ -12,6 +16,27 @@ from .types import JSONObject, JSONValue
 
 PROTOCOL_VERSION = "0.1.0"
 AGENT_NODE_PATH = "/root/GameAgent"
+MAX_VISUAL_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_VISUAL_CAPTURE_BYTES = 40 * 1024 * 1024
+MAX_VISUAL_IMAGES = 30
+MAX_VISUAL_IMAGE_BASE64_BYTES = ((MAX_VISUAL_IMAGE_BYTES + 2) // 3) * 4
+VISUAL_COMMAND_TIMEOUT_SECONDS = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class VisualImage:
+    key: str
+    view: str
+    render_pass: str
+    width: int
+    height: int
+    png: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class VisualCapture:
+    images: tuple[VisualImage, ...]
+    renderer: JSONObject
 
 
 class GodotTransport(Protocol):
@@ -70,6 +95,7 @@ class GameAgentSession:
         poll_interval: float = 0.05,
         godot_log_path: Path | None = None,
         transport: GodotTransport | None = None,
+        visual_probe_mode: bool = False,
     ) -> None:
         self.project_path = project_path
         self.godot_path = godot_path
@@ -82,6 +108,7 @@ class GameAgentSession:
         self._manifest: JSONObject | None = None
         self._last_state: JSONObject | None = None
         self._collected_logs: list[dict[str, object]] = []
+        self.visual_probe_mode = visual_probe_mode
 
     @property
     def transport(self) -> GodotTransport:
@@ -92,6 +119,20 @@ class GameAgentSession:
     @property
     def last_state(self) -> JSONObject | None:
         return self._last_state
+
+    @property
+    def visual_targets(self) -> Mapping[str, JSONObject]:
+        visual_probe = self._manifest_value("visual_probe")
+        if not isinstance(visual_probe, dict):
+            return {}
+        targets = visual_probe.get("targets")
+        if not isinstance(targets, dict):
+            return {}
+        return {
+            name: target
+            for name, target in targets.items()
+            if isinstance(name, str) and isinstance(target, dict)
+        }
 
     @property
     def collected_logs(self) -> list[dict[str, object]]:
@@ -108,23 +149,12 @@ class GameAgentSession:
                 if self.godot_log_path is not None:
                     extra_args.extend(("--log-file", str(self.godot_log_path.resolve())))
                 if self.godot_path is None:
-                    launched = GodotE2E.launch(
-                        str(self.project_path),
-                        port=0,
-                        timeout=self.launch_timeout,
-                        extra_args=extra_args,
-                        log_verbosity="info",
-                    )
+                    launched = self._launch_godot(GodotE2E, extra_args)
                 else:
-                    launched = GodotE2E.launch(
-                        str(self.project_path),
-                        godot_path=self.godot_path,
-                        port=0,
-                        timeout=self.launch_timeout,
-                        extra_args=extra_args,
-                        log_verbosity="info",
-                    )
+                    launched = self._launch_godot(GodotE2E, extra_args, godot_path=self.godot_path)
                 self._transport = cast(GodotTransport, launched)
+                if self.visual_probe_mode:
+                    self._set_visual_command_timeout(launched)
             self.transport.wait_for_node(AGENT_NODE_PATH, timeout=self.node_timeout)
             manifest = _object(
                 self.transport.call(AGENT_NODE_PATH, "agent_get_manifest"),
@@ -137,6 +167,10 @@ class GameAgentSession:
                 )
             validate_contract("manifest", manifest)
             self._manifest = manifest
+            if self.visual_probe_mode:
+                # The persistent SubViewport joins the scene during _ready().
+                # Let Godot render it once before the first synchronous capture.
+                self.transport.wait_process_frames(2)
             return self
         except ContractError:
             self.close()
@@ -144,6 +178,46 @@ class GameAgentSession:
         except Exception as exc:
             self.close()
             raise TransportError(f"failed to start Godot session: {exc}") from exc
+
+    def _launch_godot(
+        self,
+        launcher: Any,
+        extra_args: list[str],
+        *,
+        godot_path: str | None = None,
+    ) -> Any:
+        """Launch Godot with a run-confined writable user directory when logging artifacts."""
+        original_home = os.environ.get("HOME")
+        if self.godot_log_path is not None:
+            user_home = self.godot_log_path.parent / "godot-home"
+            user_home.mkdir(parents=True, exist_ok=True)
+            os.environ["HOME"] = str(user_home)
+        try:
+            options: dict[str, object] = {
+                "port": 0,
+                "timeout": self.launch_timeout,
+                "extra_args": extra_args,
+                "log_verbosity": "info",
+            }
+            if godot_path is not None:
+                options["godot_path"] = godot_path
+            return launcher.launch(str(self.project_path), **options)
+        finally:
+            if original_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = original_home
+
+    @staticmethod
+    def _set_visual_command_timeout(transport: object) -> None:
+        """godot-e2e retains its two-second connect timeout for command reads."""
+        client = getattr(transport, "_client", None)
+        socket = getattr(client, "_sock", None)
+        if socket is None or not hasattr(socket, "settimeout"):
+            raise TransportError(
+                "VisualProbe transport does not support command timeout configuration"
+            )
+        socket.settimeout(VISUAL_COMMAND_TIMEOUT_SECONDS)
 
     def close(self) -> None:
         if self._transport is None:
@@ -250,6 +324,116 @@ class GameAgentSession:
             raise TransportError(f"screenshot was not created: {result}")
         return result
 
+    def capture_visual(
+        self,
+        *,
+        target: str,
+        views: tuple[str, ...],
+        render_passes: tuple[str, ...],
+        width: int,
+        height: int,
+    ) -> VisualCapture:
+        self._require_visual_target(target)
+        request: JSONObject = {
+            "target": target,
+            "views": list(views),
+            "render_passes": list(render_passes),
+            "resolution": {"width": width, "height": height},
+            "projection": "orthographic",
+        }
+        validate_contract("visual-probe", request)
+        prepared = self._call_object("agent_prepare_visual_capture", [request])
+        if prepared.get("ok") is not True:
+            self._raise_visual_error(prepared, "agent_prepare_visual_capture")
+        expected_pairs = {(view, render_pass) for view in views for render_pass in render_passes}
+        raw_images: list[object] = []
+        renderer: JSONObject | None = None
+        for _ in expected_pairs:
+            self.wait_frames(2)
+            response = self._call_object("agent_read_visual_capture")
+            if response.get("ok") is not True:
+                self._raise_visual_error(response, "agent_read_visual_capture")
+            validate_contract("visual-probe", response)
+            image_batch = response.get("images")
+            if not isinstance(image_batch, list) or len(image_batch) != 1:
+                raise ContractError("visual capture read must contain exactly one image")
+            raw_images.extend(image_batch)
+            current_renderer = _object(
+                response.get("renderer"), "agent_read_visual_capture.renderer"
+            )
+            if renderer is not None and renderer != current_renderer:
+                raise ContractError("visual capture renderer changed during capture")
+            renderer = current_renderer
+        if renderer is None:
+            raise ContractError("visual capture did not provide renderer metadata")
+        if len(raw_images) != len(expected_pairs) or len(raw_images) > MAX_VISUAL_IMAGES:
+            raise ContractError("visual capture must contain exactly the requested images")
+        images: list[VisualImage] = []
+        total_size = 0
+        actual_pairs: set[tuple[str, str]] = set()
+        for raw_image in raw_images:
+            image = _object(raw_image, "agent_capture_visual image")
+            image_width, image_height = image.get("width"), image.get("height")
+            if (
+                isinstance(image_width, bool)
+                or not isinstance(image_width, int)
+                or isinstance(image_height, bool)
+                or not isinstance(image_height, int)
+            ):
+                raise ContractError("visual image dimensions must be integers")
+            if (image_width, image_height) != (width, height):
+                raise ContractError("visual image dimensions do not match the request")
+            view = _string(image.get("view"), "visual image.view")
+            render_pass = _string(image.get("render_pass"), "visual image.render_pass")
+            if (view, render_pass) not in expected_pairs or (view, render_pass) in actual_pairs:
+                raise ContractError("visual capture contains an unexpected or duplicate image")
+            actual_pairs.add((view, render_pass))
+            png = self._decode_png(image)
+            total_size += len(png)
+            if total_size > MAX_VISUAL_CAPTURE_BYTES:
+                raise ContractError("visual capture exceeds 40 MB decoded limit")
+            images.append(
+                VisualImage(
+                    key=_string(image.get("key"), "visual image.key"),
+                    view=view,
+                    render_pass=render_pass,
+                    width=image_width,
+                    height=image_height,
+                    png=png,
+                )
+            )
+        if actual_pairs != expected_pairs:
+            raise ContractError("visual capture is missing a requested image")
+        return VisualCapture(images=tuple(images), renderer=renderer)
+
+    def inspect_geometry(self, target: str) -> JSONObject:
+        self._require_visual_target(target)
+        response = self._call_object("agent_inspect_geometry", [{"target": target}])
+        if response.get("ok") is not True:
+            self._raise_visual_error(response, "agent_inspect_geometry")
+        snapshot = _object(
+            response.get("geometry_snapshot"),
+            "agent_inspect_geometry.geometry_snapshot",
+        )
+        validate_contract("visual-probe", {"ok": True, "geometry_snapshot": snapshot})
+        return snapshot
+
+    def apply_visual_variant(self, target: str, values: JSONObject) -> str:
+        self._require_visual_target(target)
+        self._validate_variant(target, values)
+        response = self._call_object(
+            "agent_apply_visual_variant",
+            [{"target": target, "values": values}],
+        )
+        if response.get("ok") is not True:
+            self._raise_visual_error(response, "agent_apply_visual_variant")
+        return _string(response.get("token"), "agent_apply_visual_variant.token")
+
+    def restore_visual_variant(self, token: str) -> None:
+        response = self._call_object("agent_restore_visual_variant", [{"token": token}])
+        if response.get("ok") is not True:
+            self._raise_visual_error(response, "agent_restore_visual_variant")
+
     def click(self, x: float, y: float, button: int = 1) -> None:
         try:
             self.transport.click(x, y, button)
@@ -281,3 +465,66 @@ class GameAgentSession:
             for event in events:
                 validate_contract("event", event)
         self._last_state = parsed_state
+
+    def _manifest_value(self, name: str) -> JSONValue | None:
+        if self._manifest is None:
+            raise TransportError("session has not been started")
+        return self._manifest.get(name)
+
+    def _require_visual_target(self, target: str) -> None:
+        if not self.visual_targets:
+            raise ContractError("visual_probe_unavailable")
+        if target not in self.visual_targets:
+            raise ContractError(f"unknown_visual_target: {target}")
+
+    def _validate_variant(self, target: str, values: JSONObject) -> None:
+        definition = self.visual_targets[target].get("variants")
+        if not isinstance(definition, dict):
+            raise ContractError("invalid_visual_variant: target has no variant registry")
+        for name, value in values.items():
+            rule = definition.get(name)
+            if not isinstance(rule, dict):
+                raise ContractError(f"invalid_visual_variant: {name}")
+            value_type = rule.get("type")
+            if value_type == "boolean":
+                valid = isinstance(value, bool)
+            elif value_type == "integer":
+                valid = isinstance(value, int) and not isinstance(value, bool)
+            else:
+                valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+            if not valid:
+                raise ContractError(f"invalid_visual_variant: {name} has wrong type")
+            minimum, maximum = rule.get("minimum"), rule.get("maximum")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if isinstance(minimum, (int, float)) and value < minimum:
+                    raise ContractError(f"invalid_visual_variant: {name} is below minimum")
+                if isinstance(maximum, (int, float)) and value > maximum:
+                    raise ContractError(f"invalid_visual_variant: {name} exceeds maximum")
+
+    @staticmethod
+    def _raise_visual_error(response: JSONObject, context: str) -> None:
+        error = _object(response.get("error"), f"{context}.error")
+        code = _string(error.get("code"), f"{context}.error.code")
+        message = _string(error.get("message"), f"{context}.error.message")
+        raise ContractError(f"{code}: {message}")
+
+    @staticmethod
+    def _decode_png(image: JSONObject) -> bytes:
+        encoded = _string(image.get("png_base64"), "visual image.png_base64")
+        if len(encoded) > MAX_VISUAL_IMAGE_BASE64_BYTES:
+            raise ContractError("visual image exceeds 10 MB encoded limit")
+        try:
+            png = base64.b64decode(encoded, validate=True)
+        except binascii.Error as exc:
+            raise ContractError("visual image.png_base64 is not valid base64") from exc
+        if len(png) > MAX_VISUAL_IMAGE_BYTES:
+            raise ContractError("visual image exceeds 10 MB decoded limit")
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ContractError("visual image is not a PNG")
+        return png
+
+
+def _string(value: object, context: str) -> str:
+    if not isinstance(value, str):
+        raise ContractError(f"{context} must be a string")
+    return value

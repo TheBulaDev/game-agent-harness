@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,3 +123,116 @@ def test_session_normalizes_godot_log_entries() -> None:
             "line": 0,
         }
     ]
+
+
+def test_visual_capture_requires_registered_target() -> None:
+    transport = FakeTransport()
+    session = GameAgentSession(Path("project"), transport=transport)
+    session.start()
+
+    with pytest.raises(ContractError, match="visual_probe_unavailable"):
+        session.capture_visual(
+            target="model",
+            views=("front",),
+            render_passes=("silhouette",),
+            width=8,
+            height=8,
+        )
+
+
+def test_visual_capture_validates_base64_png() -> None:
+    class VisualTransport(FakeTransport):
+        def call(self, path: str, method: str, args: list[object] | None = None) -> Any:
+            if method == "agent_get_manifest":
+                return {
+                    "protocol_version": "0.1.0",
+                    "visual_probe": {
+                        "version": 1,
+                        "targets": {
+                            "model": {
+                                "views": ["front"],
+                                "render_passes": ["silhouette"],
+                                "max_resolution": {"width": 8, "height": 8},
+                            }
+                        },
+                    },
+                }
+            if method == "agent_prepare_visual_capture":
+                return {"ok": True, "count": 1}
+            if method == "agent_read_visual_capture":
+                return {
+                    "ok": True,
+                    "renderer": {},
+                    "images": [
+                        {
+                            "key": "front-silhouette",
+                            "view": "front",
+                            "render_pass": "silhouette",
+                            "width": 8,
+                            "height": 8,
+                            "png_base64": base64.b64encode(b"not a PNG").decode(),
+                        }
+                    ],
+                }
+            return super().call(path, method, args)
+
+    session = GameAgentSession(Path("project"), transport=VisualTransport())
+    session.start()
+
+    with pytest.raises(ContractError, match="not a PNG"):
+        session.capture_visual(
+            target="model",
+            views=("front",),
+            render_passes=("silhouette",),
+            width=8,
+            height=8,
+        )
+
+
+def test_visual_capture_rejects_missing_or_mismatched_images() -> None:
+    class VisualTransport(FakeTransport):
+        def call(self, path: str, method: str, args: list[object] | None = None) -> Any:
+            if method == "agent_get_manifest":
+                return {
+                    "protocol_version": "0.1.0",
+                    "visual_probe": {
+                        "version": 1,
+                        "targets": {
+                            "model": {
+                                "views": ["front", "left"],
+                                "render_passes": ["silhouette"],
+                                "max_resolution": {"width": 8, "height": 8},
+                            }
+                        },
+                    },
+                }
+            if method == "agent_prepare_visual_capture":
+                return {"ok": True, "count": 2}
+            if method == "agent_read_visual_capture":
+                return {
+                    "ok": True,
+                    "renderer": {},
+                    "images": [
+                        {
+                            "key": "front-silhouette",
+                            "view": "front",
+                            "render_pass": "silhouette",
+                            "width": 8,
+                            "height": 8,
+                            "png_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode(),
+                        }
+                    ],
+                }
+            return super().call(path, method, args)
+
+    session = GameAgentSession(Path("project"), transport=VisualTransport())
+    session.start()
+
+    with pytest.raises(ContractError, match="unexpected or duplicate"):
+        session.capture_visual(
+            target="model",
+            views=("front", "left"),
+            render_passes=("silhouette",),
+            width=8,
+            height=8,
+        )

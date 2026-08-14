@@ -1,0 +1,24 @@
+name: visual-smoke
+project: ../examples/visual_probe_fixture
+steps:
+  - capture_views:
+      target: fixture
+      views: [front, top]
+      render_passes: [beauty, silhouette, depth, normal, object_id, wireframe]
+      resolution: {width: 320, height: 240}
+  - compare_visual:
+      target: fixture
+      view: front
+      render_pass: silhouette
+      baseline: visual_smoke
+      minimum_iou: 0.99
+      maximum_center_distance: 2.0
+      maximum_occupancy_delta: 0.02
+      maximum_size_delta: 3
+      maximum_contour_distance: 2.0
+  - inspect_geometry: {target: fixture}
+  - assert_geometry: {target: fixture, metric: triangles, minimum: 1}
+  - evaluate_variants:
+      target: fixture
+      parameters:
+        height_scale: [0.8, 1.2]

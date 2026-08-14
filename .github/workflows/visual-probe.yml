@@ -1,0 +1,21 @@
+name: VisualProbe
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  visual-probe:
+    runs-on: [self-hosted, gpu, godot-4-6, forward-plus]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev,visual]'
+      - run: scripts/verify-visual.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-probe-artifacts
+          path: artifacts/

@@ -1,0 +1,27 @@
+{
+  "visual_probe_version": 1,
+  "godot_version": "4.6.3",
+  "renderer": {
+    "projection": "orthographic",
+    "source": "SubViewport",
+    "godot_version": "4.6.3",
+    "platform": "macOS"
+  },
+  "platform": "macOS",
+  "width": 320,
+  "height": 240,
+  "images": {
+    "fixture:front:beauty": "images/fixture/front-beauty.png",
+    "fixture:front:silhouette": "images/fixture/front-silhouette.png",
+    "fixture:front:depth": "images/fixture/front-depth.png",
+    "fixture:front:normal": "images/fixture/front-normal.png",
+    "fixture:front:object_id": "images/fixture/front-object_id.png",
+    "fixture:front:wireframe": "images/fixture/front-wireframe.png",
+    "fixture:top:beauty": "images/fixture/top-beauty.png",
+    "fixture:top:silhouette": "images/fixture/top-silhouette.png",
+    "fixture:top:depth": "images/fixture/top-depth.png",
+    "fixture:top:normal": "images/fixture/top-normal.png",
+    "fixture:top:object_id": "images/fixture/top-object_id.png",
+    "fixture:top:wireframe": "images/fixture/top-wireframe.png"
+  }
+}
