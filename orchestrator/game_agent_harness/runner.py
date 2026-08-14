@@ -101,6 +101,7 @@ class ScenarioRunner:
         visual_diffs: list[dict[str, object]] = []
         variants: list[dict[str, object]] = []
         visual_captures: dict[str, tuple[JSONObject, int, int]] = {}
+        geometry_snapshots: dict[str, JSONObject] = {}
         event_cursor = 0
         try:
             with session:
@@ -202,7 +203,8 @@ class ScenarioRunner:
                     elif isinstance(step, InspectGeometryStep):
                         store.record_command({"step": "inspect_geometry", "target": step.target})
                         snapshot = session.inspect_geometry(step.target)
-                        store.write_json("geometry", {"target": step.target, "snapshot": snapshot})
+                        geometry_snapshots[step.target] = snapshot
+                        store.write_json("geometry", {"targets": geometry_snapshots})
                     elif isinstance(step, AssertGeometryStep):
                         store.record_command(
                             {

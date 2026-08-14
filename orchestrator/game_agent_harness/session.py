@@ -188,10 +188,13 @@ class GameAgentSession:
     ) -> Any:
         """Launch Godot with a run-confined writable user directory when logging artifacts."""
         original_home = os.environ.get("HOME")
+        original_visual_probe = os.environ.get("GAME_AGENT_VISUAL_PROBE")
         if self.godot_log_path is not None:
             user_home = self.godot_log_path.parent / "godot-home"
             user_home.mkdir(parents=True, exist_ok=True)
             os.environ["HOME"] = str(user_home)
+        if self.visual_probe_mode:
+            os.environ["GAME_AGENT_VISUAL_PROBE"] = "1"
         try:
             options: dict[str, object] = {
                 "port": 0,
@@ -207,6 +210,10 @@ class GameAgentSession:
                 os.environ.pop("HOME", None)
             else:
                 os.environ["HOME"] = original_home
+            if original_visual_probe is None:
+                os.environ.pop("GAME_AGENT_VISUAL_PROBE", None)
+            else:
+                os.environ["GAME_AGENT_VISUAL_PROBE"] = original_visual_probe
 
     @staticmethod
     def _set_visual_command_timeout(transport: object) -> None:
