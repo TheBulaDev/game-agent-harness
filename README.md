@@ -5,6 +5,8 @@ the demo in a separate process, calls a narrow domain API, validates JSON
 responses, simulates input, captures screenshots, and writes diagnostic
 artifacts.
 
+Licensed under the [Apache License 2.0](LICENSE).
+
 The repository contains an original 8x6 tactics micro-game. It uses primitive
 Godot drawing only; no reference-project code or artwork is included.
 
