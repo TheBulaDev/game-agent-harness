@@ -236,6 +236,20 @@ class GameAgentSession:
         finally:
             self._transport = None
 
+    @property
+    def is_connected(self) -> bool:
+        """Whether cleanup can still be sent to the running Godot agent."""
+        return self._transport is not None
+
+    def cleanup_visual_probe(self) -> None:
+        """Release adapter-owned visual state before terminating a live session."""
+        if self._transport is None:
+            return
+        try:
+            self.transport.call(AGENT_NODE_PATH, "agent_cleanup_visual_probe")
+        except Exception as exc:
+            raise TransportError(f"agent_cleanup_visual_probe failed: {exc}") from exc
+
     def __enter__(self) -> GameAgentSession:
         return self.start()
 
@@ -342,21 +356,14 @@ class GameAgentSession:
         height: int,
         projection: str = "orthographic",
     ) -> VisualCapture:
-        try:
-            return self._capture_visual(
-                target=target,
-                views=views,
-                render_passes=render_passes,
-                width=width,
-                height=height,
-                projection=projection,
-            )
-        except Exception:
-            # A partial two-phase capture can leave a render pass or variant in
-            # the adapter. Closing the process is the V1 isolation boundary;
-            # the server restores adapter state as it observes the disconnect.
-            self.close()
-            raise
+        return self._capture_visual(
+            target=target,
+            views=views,
+            render_passes=render_passes,
+            width=width,
+            height=height,
+            projection=projection,
+        )
 
     def _capture_visual(
         self,

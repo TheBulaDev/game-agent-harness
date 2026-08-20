@@ -20,9 +20,9 @@ func agent_apply_visual_variant(request: Dictionary) -> Dictionary:
 func agent_restore_visual_variant(request: Dictionary) -> Dictionary:
 	return _probe().restore_variant(request.get("token", ""))
 
-# Called only by the local automation server when a client disconnects.
-func agent_cleanup_visual_probe() -> void:
+func agent_cleanup_visual_probe() -> Dictionary:
 	_probe().cleanup()
+	return {"ok": true}
 
 func _probe():
 	return get_node_or_null("/root/Main/VisualProbeAdapter")

@@ -25,3 +25,4 @@ godot --headless --path examples/visual_probe_fixture \
   --script res://tests/visual_probe_test_runner.gd
 "$PYTHON_BIN" -m game_agent_harness run scenarios/visual_smoke.yaml
 "$PYTHON_BIN" -m game_agent_harness run scenarios/visual_probe_v2.yaml
+"$PYTHON_BIN" -m game_agent_harness run scenarios/visual_probe_per_variant_regression.yaml

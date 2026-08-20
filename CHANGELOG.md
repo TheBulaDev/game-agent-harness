@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-08-20
+
+- Naprawia lifecycle `process_isolation: per_variant`: runner uruchamia wyłącznie
+  świeżą sesję dla każdego wariantu, wykonuje cleanup adaptera przed close i
+  zapisuje raport również po błędzie capture, apply lub rozłączeniu.
+
 ## 0.3.0 — 2026-08-20
 
 - Dodaje VisualProbe V2 negocjowany przez `visual_probe.version: 2`, w tym
