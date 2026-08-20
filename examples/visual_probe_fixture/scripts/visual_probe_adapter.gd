@@ -4,6 +4,9 @@ extends Node
 const VIEWS := ["front", "back", "left", "right", "top"]
 const PASSES := ["beauty", "silhouette", "depth", "normal", "object_id", "wireframe"]
 const MARGIN := 1.15
+const MAX_WIDTH := 1280
+const MAX_HEIGHT := 720
+const MAX_CAPTURE_PAIRS := 30
 var _tokens := {}
 var _next_token := 1
 var _viewport: SubViewport
@@ -37,27 +40,44 @@ func _ready() -> void:
 func manifest() -> Dictionary:
 	return {"version": 1, "targets": {"fixture": {"views": VIEWS, "render_passes": PASSES, "max_resolution": {"width": 1280, "height": 720}, "variants": {"height_scale": {"type": "number", "default": 1.0, "minimum": 0.5, "maximum": 2.0}, "yaw": {"type": "number", "default": 0.0, "minimum": -3.14159, "maximum": 3.14159}}}}}
 
-func capture(request: Dictionary) -> Dictionary:
-	var prepared := prepare_capture(request)
-	if not prepared.get("ok", false): return prepared
-	return _error("visual_capture_failed", "synchronous capture is disabled; use prepare/read")
-
 func prepare_capture(request: Dictionary) -> Dictionary:
 	if request.get("target") != "fixture": return _error("unknown_visual_target", "target is not registered")
-	if request.get("projection") != "orthographic": return _error("visual_capture_failed", "orthographic projection is required")
+	if request.get("projection") != "orthographic": return _error("invalid_visual_request", "orthographic projection is required")
 	var resolution = request.get("resolution", {})
-	if not resolution is Dictionary or resolution.get("width", 0) <= 0 or resolution.get("height", 0) <= 0: return _error("visual_capture_failed", "invalid resolution")
-	for view in request.get("views", []): if not VIEWS.has(view): return _error("unsupported_view", str(view))
-	for pass_name in request.get("render_passes", []): if not PASSES.has(pass_name): return _error("unsupported_render_pass", str(pass_name))
+	if not resolution is Dictionary: return _error("invalid_visual_request", "resolution must be an object")
+	var raw_width = resolution.get("width")
+	var raw_height = resolution.get("height")
+	if not _whole_number(raw_width) or not _whole_number(raw_height):
+		return _error("invalid_visual_request", "resolution must contain integers")
+	var width: int = int(raw_width)
+	var height: int = int(raw_height)
+	if width < 1 or height < 1 or width > MAX_WIDTH or height > MAX_HEIGHT:
+		return _error("invalid_visual_request", "resolution exceeds VisualProbe V1 limits")
+	var views = request.get("views")
+	var render_passes = request.get("render_passes")
+	if not views is Array or views.is_empty() or views.size() > VIEWS.size() or not render_passes is Array or render_passes.is_empty() or render_passes.size() > PASSES.size():
+		return _error("invalid_visual_request", "views and render_passes must be bounded non-empty arrays")
+	if views.size() * render_passes.size() > MAX_CAPTURE_PAIRS: return _error("invalid_visual_request", "too many capture pairs")
+	var seen_views := {}
+	for view in views:
+		if not (view is String) or not VIEWS.has(view): return _error("unsupported_view", str(view))
+		if seen_views.has(view): return _error("invalid_visual_request", "duplicate view")
+		seen_views[view] = true
+	var seen_passes := {}
+	for pass_name in render_passes:
+		if not (pass_name is String) or not PASSES.has(pass_name): return _error("unsupported_render_pass", str(pass_name))
+		if seen_passes.has(pass_name): return _error("invalid_visual_request", "duplicate render pass")
+		seen_passes[pass_name] = true
 	var target: Node3D = get_node("../VisualProbeFixture")
-	_viewport.size = Vector2i(resolution["width"], resolution["height"])
+	_clear_pending_capture()
+	_viewport.size = Vector2i(width, height)
 	_capture_clone.transform = target.transform
 	_capture_clone.scale = target.scale * Vector3(1.0, 1.01, 1.0)
 	var bounds := _bounds(_capture_clone)
 	_pending_capture = {"width": _viewport.size.x, "height": _viewport.size.y, "bounds": bounds}
 	_pending_pairs = []
-	for view in request["views"]:
-		for pass_name in request["render_passes"]:
+	for view in views:
+		for pass_name in render_passes:
 			_pending_pairs.append({"view": view, "render_pass": pass_name})
 	_pending_index = 0
 	_apply_pending_pair()
@@ -65,7 +85,7 @@ func prepare_capture(request: Dictionary) -> Dictionary:
 
 func read_capture() -> Dictionary:
 	if _pending_pairs.is_empty() or _pending_index >= _pending_pairs.size():
-		return _error("visual_capture_failed", "no capture is pending")
+		return _error("visual_capture_not_ready", "no capture is pending")
 	var pair: Dictionary = _pending_pairs[_pending_index]
 	var image := _viewport.get_texture().get_image()
 	if pair["render_pass"] == "depth": image.convert(Image.FORMAT_RH)
@@ -74,6 +94,7 @@ func read_capture() -> Dictionary:
 	var result := {"key": "%s-%s" % [pair["view"], pair["render_pass"]], "view": pair["view"], "render_pass": pair["render_pass"], "width": _pending_capture["width"], "height": _pending_capture["height"], "png_base64": Marshalls.raw_to_base64(png)}
 	_pending_index += 1
 	if _pending_index < _pending_pairs.size(): _apply_pending_pair()
+	else: _clear_pending_capture()
 	var version_info := Engine.get_version_info()
 	var godot_version := "%d.%d.%d" % [version_info["major"], version_info["minor"], version_info["patch"]]
 	return {"ok": true, "images": [result], "renderer": {"projection": "orthographic", "source": "SubViewport", "godot_version": godot_version, "platform": OS.get_name()}}
@@ -107,16 +128,20 @@ func inspect_geometry(request: Dictionary) -> Dictionary:
 
 func apply_variant(request: Dictionary) -> Dictionary:
 	if request.get("target") != "fixture" or not request.get("values") is Dictionary: return _error("invalid_visual_variant", "invalid variant")
+	if not _tokens.is_empty(): return _error("invalid_visual_variant", "only one variant may be active")
 	var target: Node3D = get_node("../VisualProbeFixture")
-	var saved = {"scale_y": target.scale.y, "rotation_y": target.rotation.y}
-	for key in request["values"]:
-		var value = request["values"][key]
+	var values: Dictionary = request["values"]
+	if values.is_empty(): return _error("invalid_visual_variant", "variant is empty")
+	for key in values:
+		var value = values[key]
 		if typeof(value) != TYPE_FLOAT and typeof(value) != TYPE_INT: return _error("invalid_visual_variant", "variant must be numeric")
 		if key == "height_scale" and (value < 0.5 or value > 2.0): return _error("invalid_visual_variant", "height_scale out of range")
 		if key == "yaw" and (value < -3.14159 or value > 3.14159): return _error("invalid_visual_variant", "yaw out of range")
-		if key == "height_scale": target.scale.y = value
-		elif key == "yaw": target.rotation.y = value
-		else: return _error("invalid_visual_variant", "unknown variant")
+		if key != "height_scale" and key != "yaw": return _error("invalid_visual_variant", "unknown variant")
+	var saved = {"scale_y": target.scale.y, "rotation_y": target.rotation.y}
+	for key in values:
+		if key == "height_scale": target.scale.y = values[key]
+		elif key == "yaw": target.rotation.y = values[key]
 	var token = "variant-%d" % _next_token
 	_next_token += 1
 	_tokens[token] = saved
@@ -130,6 +155,26 @@ func restore_variant(token: String) -> Dictionary:
 	target.rotation.y = saved["rotation_y"]
 	_tokens.erase(token)
 	return {"ok": true}
+
+func cleanup() -> void:
+	_clear_pending_capture()
+	if _tokens.is_empty(): return
+	var target: Node3D = get_node("../VisualProbeFixture")
+	var saved: Dictionary = _tokens.values()[0]
+	target.scale.y = saved["scale_y"]
+	target.rotation.y = saved["rotation_y"]
+	_tokens.clear()
+
+func _clear_pending_capture() -> void:
+	if _capture_clone != null:
+		for instance in _meshes(_capture_clone):
+			instance.material_override = null
+	_pending_capture.clear()
+	_pending_pairs.clear()
+	_pending_index = 0
+
+func _whole_number(value) -> bool:
+	return (typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT) and is_equal_approx(float(value), floor(float(value)))
 
 func _material(root: Node, pass_name: String) -> void:
 	for instance in _meshes(root):

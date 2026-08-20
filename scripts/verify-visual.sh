@@ -21,5 +21,6 @@ export PYTHONPATH="$PROJECT_ROOT/orchestrator${PYTHONPATH:+:$PYTHONPATH}"
 cd "$PROJECT_ROOT"
 mkdir -p artifacts
 godot --headless --path examples/visual_probe_fixture \
+  --log-file "$PROJECT_ROOT/artifacts/visual-probe-godot-test.log" \
   --script res://tests/visual_probe_test_runner.gd
 "$PYTHON_BIN" -m game_agent_harness run scenarios/visual_smoke.yaml

@@ -206,7 +206,9 @@ func _poll_recv() -> void:
 		var json_str := payload.get_string_from_utf8()
 		var parsed = JSON.parse_string(json_str)
 		if parsed == null:
-			_log("invalid JSON: %s" % json_str)
+			# In VisualProbe mode request bodies can contain PNG base64. Never put
+			# an untrusted body (or an e2e token) into the captured logs.
+			_log("invalid JSON")
 			_send_response({"error": "invalid_json", "message": "Could not parse JSON"})
 			continue
 		if parsed is not Dictionary:
@@ -457,6 +459,7 @@ func _disconnect_peer() -> void:
 
 func _handle_disconnect() -> void:
 	_cleanup_wait()
+	_cleanup_visual_probe_state()
 	_peer = null
 	_recv_buffer = PackedByteArray()
 	_authenticated = false
@@ -465,6 +468,13 @@ func _handle_disconnect() -> void:
 	_last_drain_seq = -1
 	_state = State.LISTENING
 	_log("reset to LISTENING")
+
+func _cleanup_visual_probe_state() -> void:
+	if not Config.is_visual_probe():
+		return
+	var agent := get_tree().root.get_node_or_null("/root/GameAgent")
+	if agent != null and agent.has_method("agent_cleanup_visual_probe"):
+		agent.call("agent_cleanup_visual_probe")
 
 
 # ---------------------------------------------------------------------------

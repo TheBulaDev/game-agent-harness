@@ -162,7 +162,12 @@ def test_visual_capture_validates_base64_png() -> None:
             if method == "agent_read_visual_capture":
                 return {
                     "ok": True,
-                    "renderer": {},
+                    "renderer": {
+                        "projection": "orthographic",
+                        "source": "SubViewport",
+                        "godot_version": "4.6.3",
+                        "platform": "test",
+                    },
                     "images": [
                         {
                             "key": "front-silhouette",
@@ -211,7 +216,12 @@ def test_visual_capture_rejects_missing_or_mismatched_images() -> None:
             if method == "agent_read_visual_capture":
                 return {
                     "ok": True,
-                    "renderer": {},
+                    "renderer": {
+                        "projection": "orthographic",
+                        "source": "SubViewport",
+                        "godot_version": "4.6.3",
+                        "platform": "test",
+                    },
                     "images": [
                         {
                             "key": "front-silhouette",

@@ -55,6 +55,17 @@ def test_manifest_schema_accepts_registered_visual_target() -> None:
     )
 
 
+def test_manifest_rejects_legacy_visual_probe_object_in_capabilities() -> None:
+    with pytest.raises(ContractError, match="invalid manifest"):
+        validate_contract(
+            "manifest",
+            {
+                "protocol_version": "0.1.0",
+                "capabilities": [{"visual_probe": {"version": 1}}],
+            },
+        )
+
+
 def test_visual_probe_rejects_unsafe_capture_request() -> None:
     with pytest.raises(ContractError, match="invalid visual-probe"):
         validate_contract(
@@ -68,6 +79,21 @@ def test_visual_probe_rejects_unsafe_capture_request() -> None:
                 "node_path": "/root/Anything",
             },
         )
+
+
+def test_visual_probe_rejects_gameplay_and_oversized_capture() -> None:
+    for view, width in (("gameplay", 8), ("front", 1281)):
+        with pytest.raises(ContractError, match="invalid visual-probe"):
+            validate_contract(
+                "visual-probe",
+                {
+                    "target": "model",
+                    "views": [view],
+                    "render_passes": ["beauty"],
+                    "resolution": {"width": width, "height": 8},
+                    "projection": "orthographic",
+                },
+            )
 
 
 def test_event_schema_rejects_missing_sequence() -> None:

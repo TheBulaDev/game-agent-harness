@@ -340,6 +340,30 @@ class GameAgentSession:
         width: int,
         height: int,
     ) -> VisualCapture:
+        try:
+            return self._capture_visual(
+                target=target,
+                views=views,
+                render_passes=render_passes,
+                width=width,
+                height=height,
+            )
+        except Exception:
+            # A partial two-phase capture can leave a render pass or variant in
+            # the adapter. Closing the process is the V1 isolation boundary;
+            # the server restores adapter state as it observes the disconnect.
+            self.close()
+            raise
+
+    def _capture_visual(
+        self,
+        *,
+        target: str,
+        views: tuple[str, ...],
+        render_passes: tuple[str, ...],
+        width: int,
+        height: int,
+    ) -> VisualCapture:
         self._require_visual_target(target)
         request: JSONObject = {
             "target": target,
@@ -350,8 +374,11 @@ class GameAgentSession:
         }
         validate_contract("visual-probe", request)
         prepared = self._call_object("agent_prepare_visual_capture", [request])
+        validate_contract("visual-probe", prepared)
         if prepared.get("ok") is not True:
             self._raise_visual_error(prepared, "agent_prepare_visual_capture")
+        if prepared.get("count") != len(views) * len(render_passes):
+            raise ContractError("visual capture prepare count does not match the request")
         expected_pairs = {(view, render_pass) for view in views for render_pass in render_passes}
         raw_images: list[object] = []
         renderer: JSONObject | None = None
@@ -432,12 +459,14 @@ class GameAgentSession:
             "agent_apply_visual_variant",
             [{"target": target, "values": values}],
         )
+        validate_contract("visual-probe", response)
         if response.get("ok") is not True:
             self._raise_visual_error(response, "agent_apply_visual_variant")
         return _string(response.get("token"), "agent_apply_visual_variant.token")
 
     def restore_visual_variant(self, token: str) -> None:
         response = self._call_object("agent_restore_visual_variant", [{"token": token}])
+        validate_contract("visual-probe", response)
         if response.get("ok") is not True:
             self._raise_visual_error(response, "agent_restore_visual_variant")
 
