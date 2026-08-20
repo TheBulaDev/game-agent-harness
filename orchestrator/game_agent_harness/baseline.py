@@ -57,7 +57,24 @@ class BaselinePackage:
             raise ConfigurationError("baseline image mapping must be a relative PNG path")
         return _read_file(self.root, path, _MAX_BASELINE_FILE_BYTES)
 
-    def validate_capture(self, renderer: JSONObject, *, width: int, height: int) -> None:
+    def validate_capture(
+        self, renderer: JSONObject, *, width: int, height: int, image_key: str | None = None
+    ) -> None:
+        image_metadata = self.metadata.get("image_metadata")
+        if image_key is not None and isinstance(image_metadata, dict):
+            declared = image_metadata.get(image_key)
+            if not isinstance(declared, dict):
+                raise ConfigurationError(
+                    f"baseline metadata is missing image metadata: {image_key}"
+                )
+            for key, actual in (
+                ("projection", renderer.get("projection")),
+                ("source", renderer.get("source")),
+            ):
+                if declared.get(key) != actual:
+                    raise ConfigurationError(
+                        f"baseline image metadata does not match capture: {key}"
+                    )
         for key, actual in (("renderer", renderer), ("width", width), ("height", height)):
             if self.metadata[key] != actual:
                 raise ConfigurationError(f"baseline metadata does not match capture: {key}")

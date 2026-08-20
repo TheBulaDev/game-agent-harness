@@ -11,34 +11,48 @@ GEOMETRY_METRICS = frozenset({"instances", "surfaces", "materials", "vertices", 
 @dataclass(frozen=True, slots=True)
 class GeometryAssertionResult:
     metric: str
-    actual: int
-    minimum: int | None
-    maximum: int | None
+    actual: float
+    minimum: float | None
+    maximum: float | None
 
 
 def assert_geometry(
     snapshot: Mapping[str, object],
     *,
     metric: str,
-    minimum: int | None,
-    maximum: int | None,
+    minimum: int | float | None,
+    maximum: int | float | None,
 ) -> GeometryAssertionResult:
-    if metric not in GEOMETRY_METRICS:
-        raise ConfigurationError(f"unsupported geometry metric: {metric}")
-    raw_value = snapshot.get(metric)
-    if isinstance(raw_value, bool) or not isinstance(raw_value, int) or raw_value < 0:
+    raw_value = _metric_value(snapshot, metric)
+    if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)) or raw_value < 0:
         raise ConfigurationError(f"geometry snapshot {metric} is unavailable")
-    result = GeometryAssertionResult(metric, raw_value, minimum, maximum)
-    if minimum is not None and raw_value < minimum:
+    actual = float(raw_value)
+    result = GeometryAssertionResult(metric, actual, minimum, maximum)
+    if minimum is not None and actual < minimum:
         raise ScenarioFailure(
             f"geometry {metric} is below minimum",
             expected={"minimum": minimum},
-            actual={"value": raw_value},
+            actual={"value": actual},
         )
-    if maximum is not None and raw_value > maximum:
+    if maximum is not None and actual > maximum:
         raise ScenarioFailure(
             f"geometry {metric} exceeds maximum",
             expected={"maximum": maximum},
-            actual={"value": raw_value},
+            actual={"value": actual},
         )
     return result
+
+
+def _metric_value(snapshot: Mapping[str, object], metric: str) -> object:
+    if metric in GEOMETRY_METRICS:
+        return snapshot.get(metric)
+    if not metric.startswith("/"):
+        raise ConfigurationError(f"unsupported geometry metric: {metric}")
+    current: object = snapshot
+    for segment in metric.removeprefix("/").split("/"):
+        if not isinstance(current, Mapping):
+            return None
+        current = current.get(segment.replace("~1", "/").replace("~0", "~"))
+    if isinstance(current, Mapping) and current.get("status") == "unavailable":
+        raise ConfigurationError(f"geometry snapshot {metric} is unavailable")
+    return current

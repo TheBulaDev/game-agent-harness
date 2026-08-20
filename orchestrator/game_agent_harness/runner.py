@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from itertools import product
 from pathlib import Path
 from time import monotonic
+from typing import cast
 
 from .artifacts import ArtifactStore
 from .assertions import assert_state
@@ -174,6 +175,7 @@ class ScenarioRunner:
                                 "views": list(step.views),
                                 "render_passes": list(step.render_passes),
                                 "resolution": {"width": step.width, "height": step.height},
+                                "projection": step.projection,
                             }
                         )
                         capture = session.capture_visual(
@@ -182,6 +184,7 @@ class ScenarioRunner:
                             render_passes=step.render_passes,
                             width=step.width,
                             height=step.height,
+                            projection=step.projection,
                         )
                         visual_captures[step.target] = (capture.renderer, step.width, step.height)
                         for image in capture.images:
@@ -213,15 +216,36 @@ class ScenarioRunner:
                                 "metric": step.metric,
                                 "minimum": step.minimum,
                                 "maximum": step.maximum,
+                                "unavailable": step.unavailable,
                             }
                         )
                         snapshot = session.inspect_geometry(step.target)
-                        assert_geometry(
-                            snapshot,
-                            metric=step.metric,
-                            minimum=step.minimum,
-                            maximum=step.maximum,
-                        )
+                        if step.unavailable:
+                            geometry_metrics = snapshot.get("metrics")
+                            group = step.metric.removeprefix("/").split("/")[1:2]
+                            metric_group = (
+                                geometry_metrics.get(group[0])
+                                if isinstance(geometry_metrics, dict) and group
+                                else None
+                            )
+                            actual_status = (
+                                metric_group.get("status")
+                                if isinstance(metric_group, dict)
+                                else None
+                            )
+                            if actual_status != "unavailable":
+                                raise ScenarioFailure(
+                                    "geometry metric is expected to be unavailable",
+                                    expected="unavailable",
+                                    actual=actual_status,
+                                )
+                        else:
+                            assert_geometry(
+                                snapshot,
+                                metric=step.metric,
+                                minimum=step.minimum,
+                                maximum=step.maximum,
+                            )
                     elif isinstance(step, CompareVisualStep):
                         store.record_command(
                             {
@@ -246,7 +270,12 @@ class ScenarioRunner:
                             )
                         renderer, width, height = visual_captures.get(step.target, ({}, 0, 0))
                         baseline = BaselinePackage.load(step.baseline)
-                        baseline.validate_capture(renderer, width=width, height=height)
+                        baseline.validate_capture(
+                            renderer,
+                            width=width,
+                            height=height,
+                            image_key=f"{step.target}:{step.view}:{step.render_pass}",
+                        )
                         diff = compare_silhouettes(
                             baseline.image(
                                 target=step.target,
@@ -303,17 +332,32 @@ class ScenarioRunner:
                     elif isinstance(step, EvaluateVariantsStep):
                         for values in product(*step.parameters.values()):
                             variant = dict(zip(step.parameters, values, strict=True))
-                            token = session.apply_visual_variant(step.target, variant)
+                            variant_session = session
+                            isolated = scenario.process_isolation == "per_variant"
+                            if isolated:
+                                variant_session = self._session(
+                                    scenario.project_path,
+                                    store.godot_log_path,
+                                    visual_probe_mode=True,
+                                ).start()
+                                self._validate_visual_steps(scenario, variant_session)
+                            try:
+                                token = variant_session.apply_visual_variant(step.target, variant)
+                            except Exception:
+                                if isolated:
+                                    variant_session.close()
+                                raise
                             try:
                                 variant_id = "-".join(
                                     f"{name}={value}" for name, value in sorted(variant.items())
                                 )
-                                capture = session.capture_visual(
+                                capture = variant_session.capture_visual(
                                     target=step.target,
                                     views=step.views,
                                     render_passes=step.render_passes,
                                     width=step.width,
                                     height=step.height,
+                                    projection=step.projection,
                                 )
                                 score = 0.0
                                 metric_records: list[dict[str, object]] = []
@@ -326,14 +370,14 @@ class ScenarioRunner:
                                         png=image.png,
                                     )
                                     if image.render_pass == "silhouette":
-                                        metrics = silhouette_metrics(image.png)
-                                        score += metrics.occupancy * (step.weights or {}).get(
+                                        stats = silhouette_metrics(image.png)
+                                        score += stats.occupancy * (step.weights or {}).get(
                                             "occupancy", 0.0
                                         )
-                                        score -= metrics.islands * (step.weights or {}).get(
+                                        score -= stats.islands * (step.weights or {}).get(
                                             "islands", 0.0
                                         )
-                                        metric_records.append(asdict(metrics))
+                                        metric_records.append(asdict(stats))
                                 variants.append(
                                     {
                                         "target": step.target,
@@ -344,7 +388,12 @@ class ScenarioRunner:
                                     }
                                 )
                             finally:
-                                session.restore_visual_variant(token)
+                                try:
+                                    variant_session.restore_visual_variant(token)
+                                finally:
+                                    if isolated:
+                                        # A fresh process remains the isolation boundary.
+                                        variant_session.close()
                         variants.sort(
                             key=lambda item: (-float(str(item["score"])), str(item["id"]))
                         )
@@ -456,9 +505,19 @@ class ScenarioRunner:
             allowed_views = target_manifest.get("views")
             allowed_passes = target_manifest.get("render_passes")
             max_resolution = target_manifest.get("max_resolution")
-            if not isinstance(allowed_views, list) or any(
-                view not in allowed_views for view in step.views
-            ):
+            if isinstance(allowed_views, list):
+                views_valid = step.projection == "orthographic" and all(
+                    view in allowed_views for view in step.views
+                )
+            elif isinstance(allowed_views, dict):
+                views_valid = all(
+                    isinstance(allowed_views.get(view), dict)
+                    and cast(JSONObject, allowed_views[view]).get("projection") == step.projection
+                    for view in step.views
+                )
+            else:
+                views_valid = False
+            if not views_valid:
                 raise HarnessError("unsupported_view")
             if not isinstance(allowed_passes, list) or any(
                 render_pass not in allowed_passes for render_pass in step.render_passes

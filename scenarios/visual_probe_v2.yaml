@@ -1,0 +1,20 @@
+name: visual-probe-v2
+project: ../examples/visual_probe_fixture
+process_isolation: per_variant
+steps:
+  - capture_views:
+      target: fixture
+      views: [gameplay]
+      projection: perspective
+      render_passes: [beauty, silhouette]
+      resolution: {width: 320, height: 240}
+  - inspect_geometry: {target: fixture}
+  - assert_geometry: {target: fixture, path: /metrics/proportions/height_to_width/value, minimum: 1}
+  - assert_geometry: {target: fixture, path: /metrics/collision, unavailable: true}
+  - evaluate_variants:
+      target: fixture
+      parameters: {height_scale: [0.8, 1.2]}
+      views: [gameplay]
+      projection: perspective
+      render_passes: [silhouette]
+      resolution: {width: 160, height: 120}

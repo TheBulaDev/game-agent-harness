@@ -31,6 +31,7 @@ class VisualImage:
     width: int
     height: int
     png: bytes
+    projection: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +340,7 @@ class GameAgentSession:
         render_passes: tuple[str, ...],
         width: int,
         height: int,
+        projection: str = "orthographic",
     ) -> VisualCapture:
         try:
             return self._capture_visual(
@@ -347,6 +349,7 @@ class GameAgentSession:
                 render_passes=render_passes,
                 width=width,
                 height=height,
+                projection=projection,
             )
         except Exception:
             # A partial two-phase capture can leave a render pass or variant in
@@ -363,14 +366,16 @@ class GameAgentSession:
         render_passes: tuple[str, ...],
         width: int,
         height: int,
+        projection: str,
     ) -> VisualCapture:
         self._require_visual_target(target)
+        self._validate_capture_target(target, views, render_passes, width, height, projection)
         request: JSONObject = {
             "target": target,
             "views": list(views),
             "render_passes": list(render_passes),
             "resolution": {"width": width, "height": height},
-            "projection": "orthographic",
+            "projection": projection,
         }
         validate_contract("visual-probe", request)
         prepared = self._call_object("agent_prepare_visual_capture", [request])
@@ -422,6 +427,9 @@ class GameAgentSession:
             if (view, render_pass) not in expected_pairs or (view, render_pass) in actual_pairs:
                 raise ContractError("visual capture contains an unexpected or duplicate image")
             actual_pairs.add((view, render_pass))
+            image_projection = image.get("projection", "orthographic")
+            if image_projection != projection:
+                raise ContractError("visual image projection does not match the request")
             png = self._decode_png(image)
             total_size += len(png)
             if total_size > MAX_VISUAL_CAPTURE_BYTES:
@@ -434,6 +442,7 @@ class GameAgentSession:
                     width=image_width,
                     height=image_height,
                     png=png,
+                    projection=projection,
                 )
             )
         if actual_pairs != expected_pairs:
@@ -512,6 +521,50 @@ class GameAgentSession:
             raise ContractError("visual_probe_unavailable")
         if target not in self.visual_targets:
             raise ContractError(f"unknown_visual_target: {target}")
+
+    def _validate_capture_target(
+        self,
+        target: str,
+        views: tuple[str, ...],
+        render_passes: tuple[str, ...],
+        width: int,
+        height: int,
+        projection: str,
+    ) -> None:
+        probe = self._manifest_value("visual_probe")
+        version = probe.get("version") if isinstance(probe, dict) else None
+        definition = self.visual_targets[target]
+        supported_views = definition.get("views")
+        if version == 1:
+            if projection != "orthographic" or not isinstance(supported_views, list):
+                raise ContractError("invalid_visual_request: V1 requires orthographic views")
+            declared: dict[str, str] = {
+                view: "orthographic" for view in supported_views if isinstance(view, str)
+            }
+        elif version == 2 and isinstance(supported_views, dict):
+            declared = {
+                name: projection_value
+                for name, spec in supported_views.items()
+                if isinstance(name, str) and isinstance(spec, dict)
+                for projection_value in [spec.get("projection")]
+                if isinstance(projection_value, str)
+            }
+        else:
+            raise ContractError("visual_probe_unavailable")
+        if not views or len(views) > 6 or any(declared.get(view) != projection for view in views):
+            raise ContractError("unsupported_view: view is not declared for requested projection")
+        passes = definition.get("render_passes")
+        if not isinstance(passes, list) or any(
+            render_pass not in passes for render_pass in render_passes
+        ):
+            raise ContractError("unsupported_render_pass")
+        maximum = definition.get("max_resolution")
+        max_width = maximum.get("width") if isinstance(maximum, dict) else None
+        max_height = maximum.get("height") if isinstance(maximum, dict) else None
+        if not isinstance(max_width, int) or not isinstance(max_height, int):
+            raise ContractError("invalid_visual_request: resolution exceeds target limit")
+        if width > max_width or height > max_height:
+            raise ContractError("invalid_visual_request: resolution exceeds target limit")
 
     def _validate_variant(self, target: str, values: JSONObject) -> None:
         definition = self.visual_targets[target].get("variants")

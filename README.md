@@ -126,7 +126,7 @@ third-party dependencies must be installed first.
 
 ## VisualProbe
 
-VisualProbe V1 is an optional, versioned contract for deterministic 3D
+VisualProbe is an optional, versioned contract for deterministic 3D
 inspection. It is isolated in `examples/visual_probe_fixture`, a Forward+
 fixture that does not affect the Compatibility renderer used by `tactics_demo`.
 `gameplay` is deliberately outside V1: supported views are only `front`,
@@ -211,6 +211,16 @@ It rejects generic `set_property`, `call_method`, `change_scene`, `batch`, and
 all screenshots (including client-supplied save paths). A missing Godot 4.6
 installation, GPU environment, or visual dependency is a configuration error
 (exit code `2`), never a passing substitute.
+
+## VisualProbe V2
+
+V2 is opt-in through `visual_probe.version: 2`. It adds the manifest-declared
+`gameplay` view, whose adapter-owned registered camera or deterministic rig may
+use perspective. Other controlled views remain orthographic. V2 geometry
+snapshots may contain versioned `metrics`, and YAML supports JSON Pointer gates
+plus `process_isolation: per_variant`. Per-image baseline metadata can bind a
+gameplay image to its projection and approved render source. See
+[`docs/visual-probe-v2.md`](docs/visual-probe-v2.md).
 
 ## Reference projects
 

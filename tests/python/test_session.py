@@ -246,3 +246,39 @@ def test_visual_capture_rejects_missing_or_mismatched_images() -> None:
             width=8,
             height=8,
         )
+
+
+def test_v2_gameplay_capture_is_manifest_bound() -> None:
+    class V2Transport(FakeTransport):
+        def call(self, path: str, method: str, args: list[object] | None = None) -> Any:
+            if method == "agent_get_manifest":
+                return {
+                    "protocol_version": "0.1.0",
+                    "visual_probe": {
+                        "version": 2,
+                        "targets": {
+                            "model": {
+                                "views": {
+                                    "gameplay": {
+                                        "projection": "perspective",
+                                        "source": "registered_camera",
+                                    }
+                                },
+                                "render_passes": ["beauty"],
+                                "max_resolution": {"width": 8, "height": 8},
+                            }
+                        },
+                    },
+                }
+            return super().call(path, method, args)
+
+    session = GameAgentSession(Path("project"), transport=V2Transport())
+    session.start()
+    with pytest.raises(ContractError, match="unsupported_view"):
+        session.capture_visual(
+            target="model", views=("front",), render_passes=("beauty",), width=8, height=8
+        )
+    with pytest.raises(ContractError, match="unsupported_view"):
+        session.capture_visual(
+            target="model", views=("gameplay",), render_passes=("beauty",), width=8, height=8
+        )

@@ -48,3 +48,31 @@ def test_baseline_package_rejects_symlink_image(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigurationError, match="unavailable"):
         baseline.image(target="model", view="front", render_pass="silhouette")
+
+
+def test_v2_baseline_binds_gameplay_image_to_projection_and_source(tmp_path: Path) -> None:
+    package = _package(tmp_path)
+    metadata_path = package / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["image_metadata"] = {
+        "model:gameplay:beauty": {
+            "projection": "perspective",
+            "source": "registered_camera",
+        }
+    }
+    metadata["renderer"] = {"projection": "perspective", "source": "registered_camera"}
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    baseline = BaselinePackage.load(package)
+    baseline.validate_capture(
+        {"projection": "perspective", "source": "registered_camera"},
+        width=32,
+        height=32,
+        image_key="model:gameplay:beauty",
+    )
+    with pytest.raises(ConfigurationError, match="source"):
+        baseline.validate_capture(
+            {"projection": "perspective", "source": "SubViewport"},
+            width=32,
+            height=32,
+            image_key="model:gameplay:beauty",
+        )

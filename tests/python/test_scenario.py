@@ -92,6 +92,26 @@ steps:
     assert isinstance(scenario.steps[1], AssertGeometryStep)
 
 
+def test_v2_gameplay_and_per_variant_isolation_are_parsed(tmp_path: Path) -> None:
+    path = tmp_path / "visual-v2.yaml"
+    path.write_text(
+        """
+project: game
+process_isolation: per_variant
+steps:
+  - capture_views:
+      {target: model, views: [gameplay], projection: perspective,
+       render_passes: [beauty], resolution: {width: 8, height: 8}}
+  - assert_geometry: {target: model, path: /metrics/collision, unavailable: true}
+""",
+        encoding="utf-8",
+    )
+    scenario = load_scenario(path)
+    assert scenario.process_isolation == "per_variant"
+    assert scenario.steps[0].projection == "perspective"
+    assert scenario.steps[1].metric == "/metrics/collision"
+
+
 def test_visual_steps_reject_invalid_render_pass_and_resolution(tmp_path: Path) -> None:
     path = tmp_path / "invalid.yaml"
     path.write_text(

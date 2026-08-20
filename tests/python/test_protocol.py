@@ -81,19 +81,54 @@ def test_visual_probe_rejects_unsafe_capture_request() -> None:
         )
 
 
-def test_visual_probe_rejects_gameplay_and_oversized_capture() -> None:
-    for view, width in (("gameplay", 8), ("front", 1281)):
-        with pytest.raises(ContractError, match="invalid visual-probe"):
-            validate_contract(
-                "visual-probe",
-                {
-                    "target": "model",
-                    "views": [view],
-                    "render_passes": ["beauty"],
-                    "resolution": {"width": width, "height": 8},
-                    "projection": "orthographic",
+def test_visual_probe_rejects_oversized_capture() -> None:
+    with pytest.raises(ContractError, match="invalid visual-probe"):
+        validate_contract(
+            "visual-probe",
+            {
+                "target": "model",
+                "views": ["front"],
+                "render_passes": ["beauty"],
+                "resolution": {"width": 1281, "height": 8},
+                "projection": "orthographic",
+            },
+        )
+
+
+def test_manifest_schema_accepts_v2_gameplay_declaration() -> None:
+    validate_contract(
+        "manifest",
+        {
+            "protocol_version": "0.1.0",
+            "visual_probe": {
+                "version": 2,
+                "targets": {
+                    "model": {
+                        "views": {
+                            "gameplay": {"projection": "perspective", "source": "registered_camera"}
+                        },
+                        "render_passes": ["beauty"],
+                        "max_resolution": {"width": 8, "height": 8},
+                    }
                 },
-            )
+            },
+        },
+    )
+
+
+def test_visual_probe_rejects_client_camera_path() -> None:
+    with pytest.raises(ContractError, match="invalid visual-probe"):
+        validate_contract(
+            "visual-probe",
+            {
+                "target": "model",
+                "views": ["gameplay"],
+                "render_passes": ["beauty"],
+                "resolution": {"width": 8, "height": 8},
+                "projection": "perspective",
+                "camera_path": "/root/Camera",
+            },
+        )
 
 
 def test_event_schema_rejects_missing_sequence() -> None:

@@ -22,12 +22,16 @@ func _run() -> void:
 	var manifest: Dictionary = probe.manifest()
 	assert(manifest["targets"].has("fixture"))
 	assert(manifest["targets"]["fixture"]["render_passes"].size() == 6)
-	assert(not manifest["targets"]["fixture"]["views"].has("gameplay"))
-	assert(probe.prepare_capture({"target": "fixture", "views": ["gameplay"], "render_passes": ["beauty"], "resolution": {"width": 16, "height": 16}, "projection": "orthographic"})["error"]["code"] == "unsupported_view")
+	assert(manifest["version"] == 2)
+	assert(manifest["targets"]["fixture"]["views"].has("gameplay"))
+	assert(probe.prepare_capture({"target": "fixture", "views": ["unknown"], "render_passes": ["beauty"], "resolution": {"width": 16, "height": 16}, "projection": "perspective"})["error"]["code"] == "unsupported_view")
+	assert(probe.prepare_capture({"target": "fixture", "views": ["gameplay"], "render_passes": ["beauty"], "resolution": {"width": 16, "height": 16}, "projection": "orthographic"})["error"]["code"] == "invalid_visual_request")
+	assert(probe.prepare_capture({"target": "fixture", "views": ["gameplay"], "render_passes": ["beauty"], "resolution": {"width": 16, "height": 16}, "projection": "perspective", "camera_path": "/root/Camera"})["error"]["code"] == "invalid_visual_request")
 	assert(probe.prepare_capture({"target": "fixture", "views": ["front"], "render_passes": ["beauty"], "resolution": {"width": 1281, "height": 16}, "projection": "orthographic"})["error"]["code"] == "invalid_visual_request")
 	var geometry: Dictionary = probe.inspect_geometry({"target": "fixture"})
 	assert(geometry["ok"])
 	assert(geometry["geometry_snapshot"]["triangles"] > 0)
+	assert(geometry["geometry_snapshot"]["metrics"]["collision"]["status"] == "unavailable")
 	var target: Node3D = scene.get_node("VisualProbeFixture")
 	var original_scale := target.scale.y
 	var original_yaw := target.rotation.y

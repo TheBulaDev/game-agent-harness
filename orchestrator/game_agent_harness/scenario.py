@@ -64,10 +64,8 @@ class WaitSecondsStep:
     seconds: float
 
 
-VisualView: TypeAlias = Literal["front", "back", "left", "right", "top"]
-RenderPass: TypeAlias = Literal[
-    "beauty", "silhouette", "depth", "normal", "object_id", "wireframe"
-]
+VisualView: TypeAlias = Literal["front", "back", "left", "right", "top", "gameplay"]
+RenderPass: TypeAlias = Literal["beauty", "silhouette", "depth", "normal", "object_id", "wireframe"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +75,7 @@ class CaptureViewsStep:
     render_passes: tuple[RenderPass, ...]
     width: int
     height: int
-    projection: Literal["orthographic"] = "orthographic"
+    projection: Literal["orthographic", "perspective"] = "orthographic"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,9 +86,10 @@ class InspectGeometryStep:
 @dataclass(frozen=True, slots=True)
 class AssertGeometryStep:
     target: str
-    metric: Literal["instances", "surfaces", "materials", "vertices", "triangles"]
-    maximum: int | None = None
-    minimum: int | None = None
+    metric: str
+    maximum: float | None = None
+    minimum: float | None = None
+    unavailable: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +113,7 @@ class EvaluateVariantsStep:
     render_passes: tuple[RenderPass, ...] = ("silhouette",)
     width: int = 640
     height: int = 480
+    projection: Literal["orthographic", "perspective"] = "orthographic"
     weights: dict[str, float] | None = None
 
 
@@ -140,6 +140,7 @@ class Scenario:
     project_path: Path
     source_path: Path
     steps: tuple[ScenarioStep, ...]
+    process_isolation: Literal["single_session", "per_variant"] = "single_session"
 
 
 def _mapping(value: object, context: str) -> dict[str, Any]:
@@ -180,7 +181,7 @@ def _parse_assertion(data: dict[str, Any]) -> AssertStateStep:
     return AssertStateStep(StateAssertion(pointer, operator, expected))
 
 
-_VIEWS = {"front", "back", "left", "right", "top"}
+_VIEWS = {"front", "back", "left", "right", "top", "gameplay"}
 _RENDER_PASSES = {"beauty", "silhouette", "depth", "normal", "object_id", "wireframe"}
 
 
@@ -311,8 +312,8 @@ def _parse_step(raw: object, index: int, source_path: Path) -> ScenarioStep:
         return WaitSecondsStep(seconds)
     if kind == "capture_views":
         projection = data.get("projection", "orthographic")
-        if projection != "orthographic":
-            raise ConfigurationError("capture_views.projection must be orthographic")
+        if projection not in {"orthographic", "perspective"}:
+            raise ConfigurationError("capture_views.projection is unsupported")
         width, height = _parse_resolution(data, "capture_views")
         views = cast(
             tuple[VisualView, ...],
@@ -332,32 +333,34 @@ def _parse_step(raw: object, index: int, source_path: Path) -> ScenarioStep:
             render_passes,
             width,
             height,
+            cast(Literal["orthographic", "perspective"], projection),
         )
     if kind == "inspect_geometry":
         return InspectGeometryStep(_parse_name(data.get("target"), "inspect_geometry.target"))
     if kind == "assert_geometry":
         target = _parse_name(data.get("target"), "assert_geometry.target")
-        metric = data.get("metric")
-        if metric not in {"instances", "surfaces", "materials", "vertices", "triangles"}:
-            raise ConfigurationError("assert_geometry.metric is unsupported")
+        metric = data.get("path", data.get("metric"))
+        if not isinstance(metric, str) or not metric or (metric.startswith("/") and ".." in metric):
+            raise ConfigurationError("assert_geometry.metric must be a metric or JSON Pointer")
         minimum, maximum = data.get("minimum"), data.get("maximum")
-        if minimum is None and maximum is None:
+        unavailable = data.get("unavailable")
+        if unavailable is not None and not isinstance(unavailable, bool):
+            raise ConfigurationError("assert_geometry.unavailable must be a boolean")
+        if minimum is None and maximum is None and unavailable is not True:
             raise ConfigurationError("assert_geometry requires minimum or maximum")
         for name, value in (("minimum", minimum), ("maximum", maximum)):
             if value is not None and (
-                isinstance(value, bool) or not isinstance(value, int) or value < 0
+                isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0
             ):
                 raise ConfigurationError(f"assert_geometry.{name} must be a non-negative integer")
         if minimum is not None and maximum is not None and minimum > maximum:
             raise ConfigurationError("assert_geometry.minimum cannot exceed maximum")
-        parsed_metric = cast(
-            Literal["instances", "surfaces", "materials", "vertices", "triangles"], metric
-        )
         return AssertGeometryStep(
             target,
-            parsed_metric,
-            minimum=minimum,
-            maximum=maximum,
+            metric,
+            minimum=float(minimum) if minimum is not None else None,
+            maximum=float(maximum) if maximum is not None else None,
+            unavailable=unavailable,
         )
     if kind == "compare_visual":
         target = _parse_name(data.get("target"), "compare_visual.target")
@@ -412,8 +415,7 @@ def _parse_step(raw: object, index: int, source_path: Path) -> ScenarioStep:
                     "evaluate_variants parameter values must be non-empty lists"
                 )
             values = tuple(
-                _json_value(value, f"evaluate_variants.parameters.{name}")
-                for value in raw_values
+                _json_value(value, f"evaluate_variants.parameters.{name}") for value in raw_values
             )
             parameters[name] = values
             combinations *= len(values)
@@ -450,6 +452,9 @@ def _parse_step(raw: object, index: int, source_path: Path) -> ScenarioStep:
             if weight < 0:
                 raise ConfigurationError("evaluate_variants weights must be non-negative")
             weights[name] = weight
+        projection = data.get("projection", "orthographic")
+        if projection not in {"orthographic", "perspective"}:
+            raise ConfigurationError("evaluate_variants.projection is unsupported")
         return EvaluateVariantsStep(
             target,
             parameters,
@@ -457,6 +462,7 @@ def _parse_step(raw: object, index: int, source_path: Path) -> ScenarioStep:
             render_passes,
             width,
             height,
+            cast(Literal["orthographic", "perspective"], projection),
             weights,
         )
     raise ConfigurationError(f"unsupported step type: {kind}")
@@ -482,9 +488,13 @@ def load_scenario(path: Path) -> Scenario:
     if not isinstance(name, str) or not name:
         raise ConfigurationError("scenario.name must be a non-empty string")
     project_path = (source_path.parent / project).resolve()
+    process_isolation = data.get("process_isolation", "single_session")
+    if process_isolation not in {"single_session", "per_variant"}:
+        raise ConfigurationError("process_isolation must be single_session or per_variant")
     return Scenario(
         name=name,
         project_path=project_path,
         source_path=source_path,
         steps=tuple(_parse_step(step, index, source_path) for index, step in enumerate(raw_steps)),
+        process_isolation=cast(Literal["single_session", "per_variant"], process_isolation),
     )

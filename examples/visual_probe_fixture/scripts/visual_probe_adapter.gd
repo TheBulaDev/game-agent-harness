@@ -1,7 +1,15 @@
 class_name VisualProbeAdapter
 extends Node
 
-const VIEWS := ["front", "back", "left", "right", "top"]
+const VIEWS := ["front", "back", "left", "right", "top", "gameplay"]
+const VIEW_CONFIG := {
+	"front": {"projection": "orthographic", "source": "SubViewport"},
+	"back": {"projection": "orthographic", "source": "SubViewport"},
+	"left": {"projection": "orthographic", "source": "SubViewport"},
+	"right": {"projection": "orthographic", "source": "SubViewport"},
+	"top": {"projection": "orthographic", "source": "SubViewport"},
+	"gameplay": {"projection": "perspective", "source": "deterministic_rig"},
+}
 const PASSES := ["beauty", "silhouette", "depth", "normal", "object_id", "wireframe"]
 const MARGIN := 1.15
 const MAX_WIDTH := 1280
@@ -38,11 +46,12 @@ func _ready() -> void:
 	_viewport.add_child(light)
 
 func manifest() -> Dictionary:
-	return {"version": 1, "targets": {"fixture": {"views": VIEWS, "render_passes": PASSES, "max_resolution": {"width": 1280, "height": 720}, "variants": {"height_scale": {"type": "number", "default": 1.0, "minimum": 0.5, "maximum": 2.0}, "yaw": {"type": "number", "default": 0.0, "minimum": -3.14159, "maximum": 3.14159}}}}}
+	return {"version": 2, "targets": {"fixture": {"views": VIEW_CONFIG, "render_passes": PASSES, "max_resolution": {"width": 1280, "height": 720}, "variants": {"height_scale": {"type": "number", "default": 1.0, "minimum": 0.5, "maximum": 2.0}, "yaw": {"type": "number", "default": 0.0, "minimum": -3.14159, "maximum": 3.14159}}}}}
 
 func prepare_capture(request: Dictionary) -> Dictionary:
 	if request.get("target") != "fixture": return _error("unknown_visual_target", "target is not registered")
-	if request.get("projection") != "orthographic": return _error("invalid_visual_request", "orthographic projection is required")
+	for key in request:
+		if not ["target", "views", "render_passes", "resolution", "projection"].has(key): return _error("invalid_visual_request", "client camera and host paths are not allowed")
 	var resolution = request.get("resolution", {})
 	if not resolution is Dictionary: return _error("invalid_visual_request", "resolution must be an object")
 	var raw_width = resolution.get("width")
@@ -58,9 +67,12 @@ func prepare_capture(request: Dictionary) -> Dictionary:
 	if not views is Array or views.is_empty() or views.size() > VIEWS.size() or not render_passes is Array or render_passes.is_empty() or render_passes.size() > PASSES.size():
 		return _error("invalid_visual_request", "views and render_passes must be bounded non-empty arrays")
 	if views.size() * render_passes.size() > MAX_CAPTURE_PAIRS: return _error("invalid_visual_request", "too many capture pairs")
+	var projection = request.get("projection")
+	if projection != "orthographic" and projection != "perspective": return _error("invalid_visual_request", "projection is unsupported")
 	var seen_views := {}
 	for view in views:
-		if not (view is String) or not VIEWS.has(view): return _error("unsupported_view", str(view))
+		if not (view is String) or not VIEW_CONFIG.has(view): return _error("unsupported_view", str(view))
+		if VIEW_CONFIG[view]["projection"] != projection: return _error("invalid_visual_request", "projection does not match declared view")
 		if seen_views.has(view): return _error("invalid_visual_request", "duplicate view")
 		seen_views[view] = true
 	var seen_passes := {}
@@ -74,7 +86,7 @@ func prepare_capture(request: Dictionary) -> Dictionary:
 	_capture_clone.transform = target.transform
 	_capture_clone.scale = target.scale * Vector3(1.0, 1.01, 1.0)
 	var bounds := _bounds(_capture_clone)
-	_pending_capture = {"width": _viewport.size.x, "height": _viewport.size.y, "bounds": bounds}
+	_pending_capture = {"width": _viewport.size.x, "height": _viewport.size.y, "bounds": bounds, "projection": projection}
 	_pending_pairs = []
 	for view in views:
 		for pass_name in render_passes:
@@ -91,13 +103,13 @@ func read_capture() -> Dictionary:
 	if pair["render_pass"] == "depth": image.convert(Image.FORMAT_RH)
 	var png := image.save_png_to_buffer()
 	if png.is_empty(): return _error("visual_capture_failed", "PNG encoding failed")
-	var result := {"key": "%s-%s" % [pair["view"], pair["render_pass"]], "view": pair["view"], "render_pass": pair["render_pass"], "width": _pending_capture["width"], "height": _pending_capture["height"], "png_base64": Marshalls.raw_to_base64(png)}
+	var result := {"key": "%s-%s" % [pair["view"], pair["render_pass"]], "view": pair["view"], "render_pass": pair["render_pass"], "projection": _pending_capture["projection"], "width": _pending_capture["width"], "height": _pending_capture["height"], "png_base64": Marshalls.raw_to_base64(png)}
 	_pending_index += 1
 	if _pending_index < _pending_pairs.size(): _apply_pending_pair()
 	else: _clear_pending_capture()
 	var version_info := Engine.get_version_info()
 	var godot_version := "%d.%d.%d" % [version_info["major"], version_info["minor"], version_info["patch"]]
-	return {"ok": true, "images": [result], "renderer": {"projection": "orthographic", "source": "SubViewport", "godot_version": godot_version, "platform": OS.get_name()}}
+	return {"ok": true, "images": [result], "renderer": {"projection": _pending_capture.get("projection", VIEW_CONFIG[pair["view"]]["projection"]), "source": VIEW_CONFIG[pair["view"]]["source"], "godot_version": godot_version, "platform": OS.get_name()}}
 
 func _apply_pending_pair() -> void:
 	var pair: Dictionary = _pending_pairs[_pending_index]
@@ -107,7 +119,7 @@ func _apply_pending_pair() -> void:
 func inspect_geometry(request: Dictionary) -> Dictionary:
 	if request.get("target") != "fixture": return _error("unknown_visual_target", "target is not registered")
 	var target: Node3D = get_node("../VisualProbeFixture")
-	var snapshot := {"status":"available", "aabb": _aabb(_bounds(target)), "instances":0, "surfaces":0, "materials":0, "vertices":0, "triangles":0, "warnings":[]}
+	var snapshot := {"status":"available", "aabb": _aabb(_bounds(target)), "instances":0, "surfaces":0, "materials":0, "vertices":0, "triangles":0, "warnings":[], "metrics": {"version": 1, "landmarks": {"status":"available", "points": {"origin": {"available": true, "position": {"x": target.position.x, "y": target.position.y, "z": target.position.z}}}}, "proportions": {"status":"available", "height_to_width": {"value": target.scale.y / max(target.scale.x, 0.001), "minimum": 0.5, "maximum": 2.0}}, "mesh_quality": {"status":"available", "degenerate_triangles": 0, "inverted_triangles": 0, "disconnected_components": 1}, "collision": {"status":"unavailable", "reason":"fixture has no physics shape"}, "world": {"status":"unavailable", "reason":"fixture has no world lane"}, "state": {"status":"available", "hash":"%s:%s" % [target.scale, target.rotation]}}}
 	var material_ids := {}
 	for mesh_instance in _meshes(target):
 		snapshot["instances"] += 1
@@ -218,6 +230,12 @@ func _corners(bounds: AABB) -> Array[Vector3]:
 
 func _camera(camera: Camera3D, bounds: AABB, view: String, size: Vector2i) -> void:
 	var center = bounds.get_center()
+	if view == "gameplay":
+		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		camera.fov = 55.0
+		camera.position = center + Vector3(3.5, 2.5, 4.5) * max(bounds.size.length(), 1.0)
+		camera.look_at(center, Vector3.UP)
+		return
 	var direction: Vector3 = {"front":Vector3(0,0,1),"back":Vector3(0,0,-1),"left":Vector3(-1,0,0),"right":Vector3(1,0,0),"top":Vector3(0,1,0)}[view]
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = max(bounds.size.y, bounds.size.x / (float(size.x) / float(size.y))) * MARGIN

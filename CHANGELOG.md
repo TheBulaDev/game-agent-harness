@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-08-20
+
+- Dodaje VisualProbe V2 negocjowany przez `visual_probe.version: 2`, w tym
+  manifestowe widoki, perspektywiczny `gameplay` i rzeczywistą projekcję obrazu.
+- Rozszerza geometry snapshot o wersjonowane grupy `metrics` oraz asercje JSON
+  Pointer, w tym jawny stan `unavailable`.
+- Dodaje `process_isolation: per_variant`, metadane baseline per obraz i fixture
+  V2 bez otwierania ścieżek kamery, NodePathów lub generycznych komend Godot.
+
 ## 0.2.0 — 2026-08-20
 
 - Publikuje normatywny kontrakt VisualProbe V1 w schematach manifestu i wiadomości.

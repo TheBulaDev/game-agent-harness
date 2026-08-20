@@ -24,3 +24,4 @@ godot --headless --path examples/visual_probe_fixture \
   --log-file "$PROJECT_ROOT/artifacts/visual-probe-godot-test.log" \
   --script res://tests/visual_probe_test_runner.gd
 "$PYTHON_BIN" -m game_agent_harness run scenarios/visual_smoke.yaml
+"$PYTHON_BIN" -m game_agent_harness run scenarios/visual_probe_v2.yaml
